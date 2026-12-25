@@ -44,7 +44,7 @@ pub fn clean() {
 }
 
 /// GitHub shows a private repository only to those who have signed in, and `gh` has, if it is there.
-/// Smooth itself never sees a password or a token.
+/// Stillbar itself never sees a password or a token.
 fn gh(args: &[&str]) -> Option<Vec<u8>> {
     let out = Command::new("gh").arg("api").args(args).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).output().ok()?;
     out.status.success().then_some(out.stdout)
@@ -104,7 +104,7 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
         f.sync_all()
     };
     // A folder that belongs to administrators, for example.
-    write().map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
+    write().map_err(|e| format!("{} {e}", tr("Stillbar cannot change its own file:")))?;
     if says(&new).as_deref() != Some(&format!("{} {}", smooth_core::APP, r.version)) {
         let _ = std::fs::remove_file(&new);
         return Err(tr("The new version does not start on this computer").into());
@@ -112,7 +112,7 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
     let _ = std::fs::remove_file(&old);
     // Windows lets a program that is running be renamed, but not overwritten.
     let swapped = std::fs::rename(exe, &old).and_then(|_| std::fs::rename(&new, exe).inspect_err(|_| drop(std::fs::rename(&old, exe))));
-    swapped.map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
+    swapped.map_err(|e| format!("{} {e}", tr("Stillbar cannot change its own file:")))?;
     let mut c = Command::new(&old);
     c.args(["--handover", &std::process::id().to_string(), &r.version.to_string()]).args(trial.then_some("--try"));
     c.creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn().map(drop).map_err(|e| {
@@ -153,7 +153,7 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
         smooth_platform::wins::end(pid);
     }
     let me = exe();
-    // smooth.old.exe → smooth.exe
+    // stillbar.old.exe → stillbar.exe
     let exe = me.with_extension("").with_extension("exe");
     if exe == me {
         return;
@@ -186,7 +186,7 @@ mod tests {
     use super::*;
     #[test]
     fn names_of_the_files() {
-        let exe = Path::new(r"C:\Some.folder\smooth.exe");
+        let exe = Path::new(r"C:\Some.folder\stillbar.exe");
         assert_eq!(new(exe), Path::new(r"C:\Some.folder\smooth.new.exe"));
         assert_eq!(old(exe).with_extension("").with_extension("exe"), exe);
     }
@@ -195,7 +195,7 @@ mod tests {
     fn a_wrong_file_changes_nothing() {
         let dir = std::env::temp_dir().join(format!("smooth-update-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let exe = dir.join("smooth.exe");
+        let exe = dir.join("stillbar.exe");
         std::fs::write(&exe, "the old one").unwrap();
         let r = Release { version: release::Version(9, 9, 9), notes: vec![], url: String::new(), api: String::new(), size: 0, sum: String::new(), page: String::new() };
         assert!(replace(&exe, b"not a program", &r, false).is_err());

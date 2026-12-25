@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.4.2
+
+- First Stillbar fork release, based on Smooth 0.4.1 and subsequent upstream fixes.
+- Separate executable, Windows application identity, settings directory, and GitHub update channel.
+- Original project copyright, authorship, and GPL-3.0 license retained. Source: https://github.com/fursonek/smooth.
+- This is an early, unsigned fork build. Start with `stillbar.exe --try`; do not run Smooth and Stillbar together.
+
 ## 0.4.1
 
 ### Fixed

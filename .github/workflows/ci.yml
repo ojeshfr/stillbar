@@ -37,8 +37,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo build --release --locked -p smooth-shell
-      - run: target\release\smooth.exe --version
+      - run: target\release\stillbar.exe --version
       - uses: actions/upload-artifact@v4
         with:
-          name: smooth-x64
-          path: target/release/smooth.exe
+          name: stillbar-x64
+          path: target/release/stillbar.exe
