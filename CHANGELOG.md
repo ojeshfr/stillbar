@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.4.6
+
+- Fixed duplicate update checks and removed withdrawn releases from the updater.
+- Kept automatic checks scheduled after an interrupted update and blocked installation while a check is running.
+- Added three regression tests for the update state machine.
+
 ## 0.4.5
 
 - Refined the dock's translucent glass, rounded edges and subtle shadow; clipped the rim to prevent pale seams.
