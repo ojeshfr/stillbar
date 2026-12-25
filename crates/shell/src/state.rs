@@ -274,6 +274,7 @@ pub struct Update {
     /// The newest one, which may be the one that is running.
     pub release: Option<Release>,
     pub stage: Stage,
+    pub checking: bool,
     /// When GitHub answered last, in local time.
     pub looked: Option<i64>,
 }
@@ -294,6 +295,27 @@ impl Update {
     }
     pub fn busy(&self) -> bool {
         matches!(self.stage, Stage::Fetching(_) | Stage::Ready)
+    }
+    pub fn begin_check(&mut self, manual: bool) -> bool {
+        if self.busy() {
+            return false;
+        }
+        if manual {
+            self.stage = Stage::Looking;
+        }
+        if self.checking {
+            return false;
+        }
+        self.checking = true;
+        true
+    }
+    pub fn finish_check(&mut self) -> bool {
+        self.checking = false;
+        !self.busy()
+    }
+    pub fn no_release(&mut self, now: i64) {
+        self.release = None;
+        self.looked = Some(now);
     }
 }
 
@@ -626,5 +648,54 @@ mod tests {
             assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod update_state_tests {
+    use super::*;
+
+    #[test]
+    fn background_and_manual_checks_share_one_request() {
+        let mut u = Update::default();
+        assert!(u.begin_check(false));
+        assert_eq!(u.stage, Stage::Rest);
+        assert!(!u.begin_check(true));
+        assert_eq!(u.stage, Stage::Looking);
+        assert!(!u.begin_check(true));
+        assert!(u.finish_check());
+        assert!(!u.checking);
+        u.stage = Stage::Rest;
+        assert!(u.begin_check(true));
+    }
+
+    #[test]
+    fn a_withdrawn_release_is_not_still_available() {
+        let mut u = Update::default();
+        u.release = Some(Release {
+            version: Version(u32::MAX, 0, 0),
+            notes: vec![],
+            url: String::new(),
+            api: String::new(),
+            size: 1,
+            sum: String::new(),
+            page: String::new(),
+        });
+        assert!(u.newer().is_some());
+        u.no_release(123);
+        assert!(u.newer().is_none());
+        assert_eq!(u.looked, Some(123));
+    }
+
+    #[test]
+    fn never_start_another_check_during_install() {
+        let mut u = Update::default();
+        assert!(u.begin_check(false));
+        u.stage = Stage::Fetching(0.5);
+        assert!(!u.begin_check(true));
+        assert!(!u.finish_check());
+        assert!(!u.checking);
+        assert_eq!(u.stage, Stage::Fetching(0.5));
+        assert!(!u.begin_check(false));
     }
 }

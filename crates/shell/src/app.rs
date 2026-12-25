@@ -613,8 +613,11 @@ impl App {
                 self.dirty |= topic::APPS | topic::PILL;
             }
             Tick::Update => {
-                if self.st.cfg.general.updates && !self.st.update.busy() {
-                    crate::update::look(&self.link);
+                if self.st.cfg.general.updates {
+                    if self.st.update.begin_check(false) {
+                        self.dirty |= topic::UPDATE;
+                        crate::update::look(&self.link);
+                    }
                     self.after(Tick::Update, LOOK);
                 }
             }
@@ -1698,21 +1701,22 @@ impl App {
     }
     pub fn look_for_update(&mut self) {
         if !self.st.update.busy() {
-            self.st.update.stage = Stage::Looking;
+            if self.st.update.begin_check(true) {
+                crate::update::look(&self.link);
+            }
             self.dirty |= topic::UPDATE;
-            crate::update::look(&self.link);
         }
     }
     fn newest(&mut self, a: Answer) {
         let u = &mut self.st.update;
-        if u.busy() {
+        if !u.finish_check() {
             return;
         }
         let asked = u.stage == Stage::Looking;
         u.stage = Stage::Rest;
         match a {
             Answer::Newest(r) => (u.release, u.looked) = (Some(r), Some(util::local_now())),
-            Answer::Nothing => u.looked = Some(util::local_now()),
+            Answer::Nothing => u.no_release(util::local_now()),
             Answer::Silence => {
                 if asked {
                     u.stage = Stage::Failed(tr("GitHub does not answer").into());

@@ -60,8 +60,9 @@ pub fn draw(ui: &mut Ui) {
     let shown = u.release.as_ref().map_or(own, |r| r.version);
     ui.text(&format!("{} {shown}", smooth_core::APP), rect(head.x, head.y + 1.0, head.w, 25.0), 19.0, 600, c.text);
     let sub = match (&u.stage, newer) {
-        (_, true) => tr("You have {}").replace("{}", &own.to_string()),
+        _ if u.checking => tr("Looking for a new version…").into(),
         (Stage::Looking, _) => tr("Looking for a new version…").into(),
+        (_, true) => tr("You have {}").replace("{}", &own.to_string()),
         // Nobody knows whether it is the newest.
         (Stage::Failed(_), _) => tr("You have {}").replace("{}", &own.to_string()),
         _ => tr("This is the newest version").into(),
@@ -112,7 +113,9 @@ pub fn draw(ui: &mut Ui) {
         ui.button(foot.cut_right(w), None, label, kind, act);
         foot.cut_right(6.0);
     };
-    if newer {
+    if u.checking {
+        last(tr("Close"), Kind::Normal, Act::Close);
+    } else if newer {
         last(if matches!(u.stage, Stage::Failed(_)) { tr("Try again") } else { tr("Update now") }, Kind::Primary, Act::Update);
         last(tr("Later"), Kind::Quiet, Act::Close);
     } else {
