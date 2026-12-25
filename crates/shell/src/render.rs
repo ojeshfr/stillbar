@@ -340,12 +340,13 @@ fn agent(title: &str, phase: Phase) -> Agent {
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
-    for i in (1..=14).rev() {
-        let g = i as f32 * 1.6;
-        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.015 } else { 0.007 }));
-    }
-    p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
-    p.stroke(r, radius, 1.0, st.pal.rim);
+    p.glass_shadow(r, smooth_compose::glass::shadow_strength(st.pal.dark));
+    pane(p, &st.pal, r, radius);
+}
+/// The glass itself, without its shadow.
+fn pane(p: &Painter, pal: &Palette, r: Rect, radius: f32) {
+    p.fill_gradient(r, radius, &[(0.0, pal.tint.0), (1.0, pal.tint.1)], false);
+    p.stroke(r, radius, 1.0, pal.rim);
 }
 
 /// One view the way the compositor would show it.
@@ -522,6 +523,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         position: 83.0,
         duration: 214.0,
         at: Instant::now(),
+        can_toggle: true,
         can_next: true,
         can_prev: true,
         can_seek: true,
@@ -600,8 +602,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.accounts = vec![
         plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),
         plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
+        plan("antigravity", "Antigravity", "Antigravity", vec![win("Gemini \u{b7} 5h", 14.0, 14400, 18000), win("Gemini \u{b7} Week", 26.0, 6 * 86400, 7 * 86400)], 0),
     ];
-    st.found = crate::jobs::Found { t3: Some(2), own: vec![] };
+    st.found = crate::jobs::Found { t3: Some(2), antigravity: Some(true), own: vec![] };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {
@@ -612,4 +615,42 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
     st
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Nothing outside the rounded shape, no white matte on its edge, and glass that can be seen through.
+    #[test]
+    fn the_edge_of_the_glass_is_clean() {
+        unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
+            let _queue =
+                CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap();
+            let gfx = Gfx::new().unwrap();
+            for (dark, scale) in [true, false].into_iter().flat_map(|d| [1.0f32, 1.25, 1.5, 1.75, 2.0].map(|s| (d, s))) {
+                let pal = Palette::new(dark, rgb(0x6f8fd0), 0.62);
+                let (r, q) = (rect(8.0, 8.0, 120.0, 46.0), 16.0);
+                let (w, h) = ((136.0 * scale) as u32, (62.0 * scale) as u32);
+                let px = gfx.offscreen(w, h, scale, |p| pane(p, &pal, r, q)).unwrap();
+                for (i, p) in px.as_chunks::<4>().0.iter().enumerate() {
+                    let at = ((i as u32 % w) as f32 + 0.5, (i as u32 / w) as f32 + 0.5);
+                    // How far outside the shape the pixel is, in pixels.
+                    let (dx, dy) = ((at.0 / scale - r.cx()).abs() - r.w / 2.0 + q, (at.1 / scale - r.cy()).abs() - r.h / 2.0 + q);
+                    let d = (dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - q) * scale;
+                    let (a, light) = (p[3], p[0].max(p[1]).max(p[2]));
+                    let place = format!("dark {dark}, scale {scale}, {at:?}: {p:?}");
+                    assert!(light <= a.saturating_add(1), "not premultiplied: {place}");
+                    if d > 1.0 {
+                        assert_eq!(*p, [0; 4], "outside: {place}");
+                    } else if d < -3.0 {
+                        assert!((140..=215).contains(&a), "not translucent: {place}");
+                    }
+                    if dark && a >= 32 {
+                        assert!(light as u32 * 255 / a as u32 <= 72, "pale: {place}");
+                    }
+                }
+            }
+        }
+    }
 }

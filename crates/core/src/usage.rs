@@ -174,6 +174,41 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     })
 }
 
+/// What `agy usage --json` answers: quotas by group of models, each with a few windows. Only what is
+/// plainly said counts; a window that is not understood is left out rather than guessed.
+pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+    if text(&v, "status") != "SUCCESS" || v.pointer("/command/name")?.as_str()? != "usage" {
+        return None;
+    }
+    let mut windows: Vec<Window> = vec![];
+    for g in v.pointer("/command/data/groups")?.as_array()? {
+        let label = text(g, "name");
+        let Some(buckets) = g.get("buckets").and_then(Value::as_array).filter(|_| !label.is_empty()) else { continue };
+        for b in buckets {
+            let length = match text(b, "window").as_str() {
+                "5h" => 5 * 3600,
+                "weekly" => 7 * DAY,
+                _ => continue,
+            };
+            let Some(left) = b.get("remaining_fraction").and_then(Value::as_f64).filter(|f| (0.0..=1.0).contains(f)) else { continue };
+            let used = (100.0 * (1.0 - left)) as f32;
+            let resets_at = b.get("reset_time").filter(|t| t.is_string()).and_then(moment).unwrap_or(0);
+            let group = label.strip_suffix(" Models").unwrap_or(&label);
+            let period = if length == 5 * 3600 { "5h" } else { "Week" };
+            let w = Window { label: format!("{group} · {period}"), used, resets_at, length };
+            // Said twice: the fuller one, so that nothing looks freer than it is.
+            match windows.iter_mut().find(|o| o.label == w.label && o.length == length) {
+                Some(o) if w.used > o.used => *o = w,
+                Some(_) => {}
+                None => windows.push(w),
+            }
+        }
+    }
+    (!windows.is_empty()).then(|| Plan { id: "antigravity".into(), name: "Antigravity".into(), maker: "Antigravity".into(), windows, seen, spare: 0 })
+}
+
 /// One of the files in which T3 Code keeps what it knows about a provider.
 pub fn t3(json: &str) -> Option<Plan> {
     let v: Value = serde_json::from_str(json).ok()?;
@@ -267,7 +302,45 @@ mod tests {
         let f = "{\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":10.0,\"window_minutes\":300,\"resets_at\":50}}}}\n{\"x\":1}\n{\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":46.0,\"window_minutes\":300,\"resets_at\":99},\"secondary\":{\"used_percent\":61.0,\"window_minutes\":10080,\"resets_in_seconds\":10}}}}\nbroken rate_limits";
         assert_eq!(codex(f, 100).unwrap().windows, [win(46.0, 99, 18000), win(61.0, 110, 7 * DAY)]);
     }
-    const T3: &str = r#"{"displayName":"Work","driver":"cursor","instanceId":"cursor_work","enabled":true,"auth":{"x":1},"usageLimits":{"checkedAt":"1970-01-02T00:00:10.500Z","windows":[
+    const AGY: &str = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.7431396245956421,"reset_time":"2027-01-01T06:43:34Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.8603018522262573,"reset_time":"2026-12-25T21:22:00Z"}]}]}},"usage":{"total_tokens":0}}"#;
+    #[test]
+    fn reads_antigravity() {
+        let p = antigravity(AGY, 7).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen), ("antigravity", "Antigravity", "Antigravity", 7));
+        let at = |s: &str| moment(&Value::String(s.into())).unwrap();
+        let got: Vec<_> = p.windows.iter().map(|w| (w.label.as_str(), w.resets_at, w.length)).collect();
+        assert_eq!(got, [("Gemini · Week", at("2027-01-01T06:43:34Z"), 7 * DAY), ("Gemini · 5h", at("2026-12-25T21:22:00Z"), 18000)]);
+        assert!((p.windows[0].used - 25.686).abs() < 0.001 && (p.windows[1].used - 13.9698).abs() < 0.001);
+    }
+    #[test]
+    fn makes_up_no_antigravity_quota() {
+        let with = |buckets: &str| antigravity(&format!(r#"{{"status":"SUCCESS","command":{{"name":"usage","data":{{"groups":[{{"name":"G","buckets":[{buckets}]}}]}}}}}}"#), 0);
+        for bad in [
+            "",
+            r#"{"window":"5h"}"#,
+            r#"{"window":"5h","remaining_fraction":1.01}"#,
+            r#"{"window":"5h","remaining_fraction":-0.1}"#,
+            r#"{"window":"5h","remaining_fraction":"0.5"}"#,
+            r#"{"window":"5h","remaining_fraction":null}"#,
+            r#"{"window":"monthly","remaining_fraction":0.5}"#,
+            r#"{"remaining_fraction":0.5}"#,
+        ] {
+            assert_eq!(with(bad), None, "{bad}");
+        }
+        for bad in ["", "nope", "{}", r#"{"status":"SUCCESS"}"#, &AGY.replace("SUCCESS", "ERROR"), &AGY.replace(r#""name":"usage""#, r#""name":"other""#)] {
+            assert_eq!(antigravity(bad, 0), None, "{bad}");
+        }
+        let w = with(r#"{"window":"5h","remaining_fraction":0},{"window":"weekly","remaining_fraction":1,"reset_time":"soon"}"#).unwrap().windows;
+        assert_eq!(w.iter().map(|w| (w.used, w.resets_at)).collect::<Vec<_>>(), [(100.0, 0), (0.0, 0)]);
+        let twice = with(r#"{"window":"5h","remaining_fraction":0.75},{"window":"5h","remaining_fraction":0.25},{"window":"5h","remaining_fraction":0.5}"#).unwrap();
+        assert_eq!(twice.windows.iter().map(|w| w.used).collect::<Vec<_>>(), [75.0]);
+        let two = AGY.replace(r#""groups":["#, r#""groups":[{"name":"Other","buckets":[{"window":"5h","remaining_fraction":0.5}]},"#);
+        let p = antigravity(&two, 0).unwrap();
+        assert_eq!(p.windows.iter().map(|w| w.label.as_str()).collect::<Vec<_>>(), ["Other · 5h", "Gemini · Week", "Gemini · 5h"]);
+        assert_eq!(p.main(Number::Fullest, 0).unwrap().used, 50.0);
+        assert_eq!(p.main(Number::Fullest, i64::MAX / 2).unwrap().used, 50.0, "without a reset time nothing is known to be over");
+    }
+    const T3: &str =r#"{"displayName":"Work","driver":"cursor","instanceId":"cursor_work","enabled":true,"auth":{"x":1},"usageLimits":{"checkedAt":"1970-01-02T00:00:10.500Z","windows":[
         {"id":"a","kind":"monthly","label":"Other Models","usedPercent":100,"resetsAt":"1970-01-03T01:00:00.000Z","windowDurationMins":44640},
         {"id":"t","kind":"monthly","label":"Overall","usedPercent":66.6,"resetsAt":"1970-01-03T01:00:00.000Z","windowDurationMins":44640}],"resetCredits":{"availableCount":2}}}"#;
     #[test]

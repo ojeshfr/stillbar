@@ -115,6 +115,8 @@ impl Body {
             if fresh {
                 let top = (y * k).round();
                 l.visual.SetOffset(Vector3 { X: 0.0, Y: top, Z: 0.0 })?;
+                // Strips touch; the soft edges of the glass would show as lines between them.
+                l.visual.SetBorderMode(CompositionBorderMode::Hard)?;
                 if self.limit() > 0.0 {
                     soft_edges(cx.gfx, l, &self.scroller.cast()?, top, self.area.h * k, self.total * k, 26.0 * k)?;
                 }

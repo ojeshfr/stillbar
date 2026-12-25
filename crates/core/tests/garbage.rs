@@ -97,6 +97,10 @@ fn plan_limits() {
         ],
         |t| usage::own(t, "file", 0).into_iter().for_each(look),
     );
+    feed(
+        &[r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.86,"reset_time":"2026-12-25T21:22:00Z"}]}]}}}"#],
+        |t| usage::antigravity(t, 1_782_290_000).into_iter().for_each(look),
+    );
     feed(&[r#"<toast><visual><image placement="appLogoOverride" hint-crop="circle" src="file:///C%3A/a%C4%85.png"/></visual></toast>"#], |t| drop(smooth_core::toast::face(t)));
     feed(
         &[

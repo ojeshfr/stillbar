@@ -45,10 +45,10 @@ pub struct GlassStyle {
 
 impl GlassStyle {
     pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
-        let (reach, corner) = ((30.0 * scale).round(), (16.0 * scale).round());
+        let (reach, corner) = shadow_size(scale);
         let inset = reach + corner;
         let n = (inset * 2.0) as u32 + 2;
-        let px = shadow_pixels(n, reach, corner, strength);
+        let px = shadow_pixels(n, n, reach, corner, strength);
         let layer = gfx.layer()?;
         layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
         layer.stretch()?;
@@ -59,18 +59,36 @@ impl GlassStyle {
     }
 }
 
-fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
-    let half = n as f32 / 2.0;
-    let edge = half - reach;
-    let mut out = Vec::with_capacity((n * n * 4) as usize);
-    for y in 0..n {
-        for x in 0..n {
-            let (px, py) = ((x as f32 + 0.5 - half).abs(), (y as f32 + 0.5 - half).abs());
-            let (qx, qy) = (px - edge + corner, py - edge + corner);
+/// How far the shadow reaches beyond the glass, and the corner it is drawn with, in physical pixels.
+pub(crate) fn shadow_size(scale: f32) -> (f32, f32) {
+    ((15.0 * scale).round(), (16.0 * scale).round())
+}
+/// How far below the glass the shadow lies.
+pub(crate) fn shadow_drop(reach: f32) -> f32 {
+    (reach * 0.17).round()
+}
+/// Light themes need less of it.
+pub fn shadow_strength(dark: bool) -> f32 {
+    if dark {
+        1.0
+    } else {
+        0.55
+    }
+}
+
+/// The texture for a box of `w`×`h` pixels, which includes `reach` on every side.
+pub(crate) fn shadow_pixels(w: u32, h: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
+    let (half_w, half_h) = (w as f32 / 2.0, h as f32 / 2.0);
+    let corner = corner.min(half_w - reach).min(half_h - reach).max(0.0);
+    let mut out = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let (px, py) = ((x as f32 + 0.5 - half_w).abs(), (y as f32 + 0.5 - half_h).abs());
+            let (qx, qy) = (px - (half_w - reach) + corner, py - (half_h - reach) + corner);
             let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner;
-            // A wide soft fall-off plus a tight contact shadow.
-            let soft = (1.0 - (d / reach + 0.12).clamp(0.0, 1.0)).powi(3) * 0.50;
-            let tight = (1.0 - (d / (reach * 0.22)).clamp(0.0, 1.0)).powi(2) * 0.28;
+            // A faint soft fall-off plus a tight contact shadow. Both are gone before the reach ends.
+            let soft = (1.0 - (d / reach + 0.15).clamp(0.0, 1.0)).powi(3) * 0.18;
+            let tight = (1.0 - (d / (reach * 0.25)).clamp(0.0, 1.0)).powi(2) * 0.08;
             let a = ((soft + tight) * strength).clamp(0.0, 1.0);
             out.extend_from_slice(&[0, 0, 0, (a * 255.0).round() as u8]);
         }
@@ -138,6 +156,8 @@ impl Glass {
         let body = c.CreateContainerVisual()?;
         body.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
         body.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
+        // The clip is the only edge there is, so it has to be a smooth one.
+        body.SetBorderMode(CompositionBorderMode::Soft)?;
         let (backdrop, tint) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
         for v in [&backdrop, &tint] {
             v.StartAnimation(h!("Offset"), &pos3)?;
@@ -157,11 +177,12 @@ impl Glass {
         let shape = c.CreateSpriteShapeWithGeometry(&line)?;
         shape.SetStrokeThickness(1.0)?;
         rim.Shapes()?.Append(&shape)?;
+        // Inside the clip: blended on its own, it would leave a pale seam around the corners.
+        body.Children()?.InsertAtTop(&rim)?;
 
         let kids = root.Children()?;
         kids.InsertAtTop(&shadow)?;
         kids.InsertAtTop(&body)?;
-        kids.InsertAtTop(&rim)?;
         kids.InsertAtTop(&above)?;
         root.SetIsVisible(false)?;
         Ok(Glass {
@@ -219,7 +240,7 @@ impl Glass {
             let live = matches!(s.backdrop, Backdrop::Live);
             if live {
                 let src = CompositionEffectSourceParameter::Create(h!("below"))?;
-                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;
+                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 1.2))?.CreateBrush()?;
                 brush.SetSourceParameter(h!("below"), &c.CreateBackdropBrush()?)?;
                 f.SetBrush(&brush)?;
             }
@@ -252,7 +273,7 @@ impl Glass {
 
         self.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;
-        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
+        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", shadow_drop(r))))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
 
@@ -487,4 +508,43 @@ pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>,
 /// Quick start, long soft landing.
 pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
     c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.3, Y: 1.0 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Black that fades to nothing before the texture ends: no pale fringe, no visible box.
+    #[test]
+    fn the_shadow_ends_in_nothing() {
+        for scale in [1.0f32, 1.25, 1.5, 1.75, 2.0, 3.0] {
+            let (reach, corner) = shadow_size(scale);
+            let n = ((reach + corner) * 2.0) as u32 + 2;
+            let px = shadow_pixels(n, n, reach, corner, 1.0);
+            let a = |x: u32, y: u32| px[((y * n + x) * 4 + 3) as usize];
+            assert!(px.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0] && p[3] <= 68));
+            for i in 0..n {
+                assert_eq!([a(i, 0), a(i, n - 1), a(0, i), a(n - 1, i)], [0; 4], "scale {scale}");
+            }
+            assert!((1..n / 2).all(|x| a(x, n / 2) >= a(x - 1, n / 2)));
+        }
+    }
+    /// Narrow and faint: no dark halo around the glass, and no step where it fades out.
+    #[test]
+    fn the_shadow_is_compact_and_soft() {
+        for scale in [1.0f32, 1.25, 1.5, 1.75, 2.0, 3.0] {
+            let (reach, corner) = shadow_size(scale);
+            assert!((14.0..=16.0).contains(&(reach / scale).round()), "scale {scale}");
+            assert!((2.0..=3.0).contains(&(shadow_drop(reach) / scale).round()), "scale {scale}");
+            let n = ((reach + corner) * 2.0) as u32 + 2;
+            let px = shadow_pixels(n, n, reach, corner, shadow_strength(true));
+            let row: Vec<u8> = (0..n / 2).map(|x| px[((n / 2 * n + x) * 4 + 3) as usize]).collect();
+            let edge = reach as usize;
+            // At the glass it is already faint, and halfway out nearly nothing.
+            assert!((30..=55).contains(&row[edge]), "scale {scale}: {}", row[edge]);
+            assert!(row[edge / 2] <= 8, "scale {scale}: {}", row[edge / 2]);
+            assert!(row[0] == 0 && row[1] <= 1, "scale {scale}");
+            assert!(row.windows(2).all(|p| p[1] - p[0] <= 16), "scale {scale}");
+        }
+        assert!(shadow_strength(false) < shadow_strength(true));
+    }
 }

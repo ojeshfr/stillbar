@@ -343,6 +343,8 @@ fn age(p: &std::path::Path) -> Option<i64> {
 pub struct Found {
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
+    /// Whether limits came from Antigravity; `None` when it is not on this PC.
+    pub antigravity: Option<bool>,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
 }
@@ -375,9 +377,14 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { t3: files.map(|_| t3.len()), own: vec![] };
+        let mut found = Found { t3: files.map(|_| t3.len()), antigravity: None, own: vec![] };
         if cfg.t3 {
             all.extend(t3);
+        }
+        if let Some(exe) = agy() {
+            let plan = if cfg.antigravity { antigravity(&exe) } else { None };
+            found.antigravity = Some(plan.is_some());
+            all.extend(plan);
         }
         for s in &cfg.sources {
             let own = match s.starts_with("https://") {
@@ -409,6 +416,61 @@ fn fetched(url: &str) -> String {
     kept.retain(|k| k.0 != url);
     kept.push((url.into(), Instant::now(), text.clone()));
     text
+}
+/// The Antigravity command line, only where its installer puts it: whatever else is called so is not run.
+fn agy() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"agy\bin\agy.exe")).filter(|p| p.is_file())
+}
+/// Its quota, asked at most every five minutes, whether or not there was an answer. This is its own
+/// report on the account: no prompt is sent.
+fn antigravity(exe: &std::path::Path) -> Option<Plan> {
+    static KEPT: Mutex<Option<(Instant, Option<Plan>)>> = Mutex::new(None);
+    // Held while asking, so that there is never a second one running.
+    let mut kept = KEPT.lock().unwrap();
+    if let Some((at, plan)) = &*kept {
+        if at.elapsed().as_secs() < 300 {
+            return plan.clone();
+        }
+    }
+    let plan = answer(exe, &["usage", "--json"], Duration::from_secs(20)).and_then(|t| usage::antigravity(&t, os::util::now()));
+    *kept = Some((Instant::now(), plan.clone()));
+    plan
+}
+/// What a program prints, if it ends well, in time and without saying too much. It gets no window,
+/// no shell and nothing to read.
+fn answer(exe: &std::path::Path, args: &[&str], time: Duration) -> Option<String> {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+    const MOST: usize = 256 << 10;
+    let mut child = Command::new(exe).args(args).current_dir(data_dir()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
+    let out = child.stdout.take()?;
+    // Read meanwhile, or a full pipe would hold it up. Not waited for without end: something it has
+    // started may keep the pipe open.
+    let (tx, rx) = channel();
+    thread("answer", move || {
+        let mut b = vec![];
+        let ok = out.take(MOST as u64 + 1).read_to_end(&mut b).is_ok();
+        let _ = tx.send(ok.then_some(b));
+    });
+    let since = Instant::now();
+    let ok = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s.success(),
+            Ok(None) if since.elapsed() < time => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    if !ok {
+        return None;
+    }
+    let b = rx.recv_timeout(Duration::from_secs(2)).ok()??;
+    (b.len() <= MOST).then(|| String::from_utf8(b).ok())?
 }
 fn codex() -> Option<Plan> {
     use std::io::{Read, Seek, SeekFrom};

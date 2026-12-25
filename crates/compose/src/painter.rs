@@ -439,6 +439,15 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.PopAxisAlignedClip() }
         }
     }
+    /// The shadow the compositor lays under glass at `a`, for pictures made without it.
+    pub fn glass_shadow(&mut self, a: Rect, strength: f32) {
+        let s = self.scale;
+        let (reach, corner) = crate::glass::shadow_size(s);
+        let (w, h) = ((a.w * s + 2.0 * reach).round() as u32, (a.h * s + 2.0 * reach).round() as u32);
+        let px = crate::glass::shadow_pixels(w, h, reach, corner, strength);
+        let at = rect(a.x - reach / s, a.y - (reach - crate::glass::shadow_drop(reach)) / s, w as f32 / s, h as f32 / s);
+        self.inner(at, |p| p.raw(w, h, &px));
+    }
     /// Black pixels of a rounded, blurred box: the shadow texture.
     pub(crate) fn raw(&self, w: u32, h: u32, bgra: &[u8]) {
         let b = Bitmap { w, h, bgra: bgra.to_vec(), gpu: RefCell::new(None) };

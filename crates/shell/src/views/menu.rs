@@ -85,10 +85,8 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
         Menu::Bar => {
-            let mut v = vec![];
-            if st.update.newer().is_some() {
-                v = vec![i(g::DOWNLOAD, tr("Update Stillbar"), Act::Open(What::Update)), None];
-            }
+            let update = if st.update.newer().is_some() { tr("Update Stillbar") } else { tr("Check for updates") };
+            let mut v = vec![i(g::DOWNLOAD, update, Act::Open(What::Update)), None];
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),

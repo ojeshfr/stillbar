@@ -151,7 +151,7 @@ impl Palette {
             // Neutral charcoal with just a trace of hue so coloured wallpapers never push panels purple.
             let base = Color::from_hsl(h, 0.03, 0.10);
             let deep = Color::from_hsl(h, 0.035, 0.082);
-            let body = (strength * 0.85 + 0.28).min(0.95);
+            let body = (strength * 0.80 + 0.22).clamp(0.52, 0.95);
             let ink = rgb(0xf4f4f1);
             Self {
                 dark,
@@ -168,14 +168,14 @@ impl Palette {
                 on_accent,
                 tint: (base.alpha(body), deep.alpha((body + 0.05).min(0.97))),
                 solid: Color::from_hsl(h, 0.025, 0.105),
-                rim: Color::WHITE.alpha(0.14),
+                rim: Color::WHITE.alpha(0.08),
                 good: rgb(0x3ec976),
                 warn: rgb(0xf0b23a),
                 bad: rgb(0xef6c6c),
             }
         } else {
             // Warm neutral ivory that stays clean over dark or saturated wallpapers.
-            let body = (strength * 0.65 + 0.44).clamp(0.62, 0.96);
+            let body = (strength * 0.65 + 0.36).clamp(0.56, 0.96);
             let base = Color::from_hsl(40.0, 0.16, 0.975).mix(Color::from_hsl(h, 0.06, 0.97), 0.12);
             let deep = Color::from_hsl(40.0, 0.12, 0.945).mix(Color::from_hsl(h, 0.06, 0.94), 0.12);
             let mut accent = accent;
@@ -198,7 +198,7 @@ impl Palette {
                 on_accent: Color::WHITE,
                 tint: (base.alpha(body), deep.alpha((body + 0.04).min(0.97))),
                 solid: rgb(0xf5f3ef),
-                rim: Color::WHITE.alpha(0.75),
+                rim: Color::WHITE.alpha(0.28),
                 good: rgb(0x198754),
                 warn: rgb(0xb45c09),
                 bad: rgb(0xc83232),
@@ -227,6 +227,20 @@ mod tests {
         assert!(!(20.0..=330.0).contains(&h), "{h}");
         assert_eq!(accent(&img(0x404040, 100)), None);
         assert_eq!(accent(&[]), None);
+    }
+    /// At the strength the settings start with, whatever is behind the glass.
+    #[test]
+    fn glass_lets_light_through_and_text_stays_readable() {
+        for dark in [true, false] {
+            let p = Palette::new(dark, vivid(rgb(0x4070c0)), 0.62);
+            for t in [p.tint.0, p.tint.1] {
+                assert!((0.6..=0.82).contains(&t.a), "dark {dark}: {}", t.a);
+                for behind in [Color::BLACK, rgb(0x808080), Color::WHITE] {
+                    let seen = behind.mix(t.alpha(1.0), t.a);
+                    assert!(p.text.contrast(seen) > 5.5, "dark {dark} on {}: {}", behind.hex(), p.text.contrast(seen));
+                }
+            }
+        }
     }
     #[test]
     fn text_is_readable_on_every_accent() {
