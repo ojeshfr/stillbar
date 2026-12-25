@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Stillbar is a native, open-source Windows 11 shell with a floating taskbar and a single home panel.">
+  <title>Stillbar: A calmer desktop</title>
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <header class="top">
+    <nav class="wrap nav" aria-label="Main navigation">
+      <a class="brand" href="./" aria-label="Stillbar home"><span class="mark" aria-hidden="true"><span></span><span></span><span></span></span>Stillbar</a>
+      <div class="links"><a href="#features">Features</a><a href="https://github.com/ojeshfr/stillbar">GitHub</a><a class="nav-download" href="#download">Download</a></div>
+    </nav>
+  </header>
+  <main>
+    <section class="hero wrap" aria-labelledby="title">
+      <div class="hero-copy">
+        <h1 id="title">A calmer desktop.</h1>
+        <p>Your Windows taskbar, Start menu and everyday controls in one refined shell.</p>
+        <div class="actions">
+          <a class="primary" href="#download">Download for Windows</a>
+          <a class="quiet" href="https://github.com/ojeshfr/stillbar">View source</a>
+        </div>
+        <p class="compat">Windows 11 (64-bit), open source</p>
+      </div>
+      <figure class="showcase">
+        <img src="images/light.jpg" alt="A floating Windows taskbar, weather, calendar, and app launcher in light mode" width="1920" height="1040" fetchpriority="high">
+        <figcaption>Light appearance. Interface preview from the upstream project.</figcaption>
+      </figure>
+    </section>
+    <section id="features" class="wrap feature-section" aria-labelledby="feature-title">
+      <h2 id="feature-title">Less desktop. More focus.</h2>
+      <div class="feature-row">
+        <div class="feature-intro">
+          <h3>Everything in reach.</h3>
+          <p>Floating islands bring apps, music, timers, calendar, and system controls together. Rearrange the bar as you work.</p>
+        </div>
+        <img src="images/dark.jpg" alt="Dark appearance with quick settings, a home panel, and a Start menu" width="1920" height="1040" loading="lazy">
+      </div>
+      <div class="details">
+        <div><h3>Native by design.</h3><p>Built in Rust using the Windows compositor, without a browser engine.</p></div>
+        <div><h3>Make it yours.</h3><p>Choose light or dark, keep an eye on system activity, and see supported AI plan limits.</p></div>
+      </div>
+    </section>
+    <section id="download" class="download wrap" aria-labelledby="download-title">
+      <div>
+        <h2 id="download-title">Try Stillbar.</h2>
+        <p>A free, open-source Windows 11 shell.</p>
+        <a class="primary" href="https://github.com/ojeshfr/stillbar/releases/latest/download/stillbar.exe">Download Stillbar</a>
+        <a class="quiet release-link" href="https://github.com/ojeshfr/stillbar/releases">Release notes</a>
+        <p class="compat">Version 0.4.3, x64, unsigned early build</p>
+      </div>
+      <aside class="instructions" aria-label="Getting started">
+        <h3>Try it before replacing anything.</h3>
+        <p>Open a terminal in your Downloads folder, then run:</p>
+        <pre><code>stillbar.exe --try</code></pre>
+        <p>Trial mode keeps the Windows taskbar. Quit with <code>stillbar.exe --quit</code>. If needed, restore the taskbar with <code>stillbar.exe --restore</code>.</p>
+        <p>Close Smooth before running Stillbar. Windows may display a warning for unsigned software.</p>
+      </aside>
+    </section>
+  </main>
+  <footer class="footer wrap">
+    <div><strong>Stillbar</strong><p>Independent Windows shell, licensed under GPL-3.0.</p></div>
+    <div><a href="https://github.com/ojeshfr/stillbar/blob/main/LICENSE">License</a><a href="https://github.com/ojeshfr/stillbar">Source</a><a href="https://github.com/fursonek/smooth">Upstream project</a></div>
+    <p class="credit">Based on Smooth by fursonek and contributors. Original artwork and copyright notices are retained.</p>
+  </footer>
+</body>
+</html>
