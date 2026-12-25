@@ -3,6 +3,15 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.4.5
+
+- Refined the dock's translucent glass, rounded edges and subtle shadow; clipped the rim to prevent pale seams.
+- The shadow under the glass is now narrow and soft instead of a wide dark halo.
+- AI limits also show Antigravity's quota when its command line is installed; you can switch it off in the settings.
+- "Check for updates" is in the bar's right-click menu and under Settings, About.
+- Improved browser and desktop media session selection, including multiple sessions from the same browser, metadata refresh and supported playback controls.
+- Added glass edge and media-session regression tests.
+
 ## 0.4.4
 
 - Visual refresh of the Stillbar interface.
