@@ -1,6 +1,5 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Stillbar</h1>
-<p align="center">An independent, modified fork of <a href="https://github.com/fursonek/smooth">Smooth by fursonek and contributors</a>, under GPL-3.0. Original screenshots and source history retained.</p>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
@@ -8,7 +7,7 @@
 Stillbar takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
-> **State: 0.4.2, early fork.** It runs, and it is careful with your taskbar, but it has been used on very few computers so
+> **State: 0.4.3, early fork.** It runs, and it is careful with your taskbar, but it has been used on very few computers so
 > far. `stillbar --try` starts it next to the normal taskbar and changes nothing.
 
 ## What it does
@@ -189,3 +188,5 @@ The program is free software under the [GNU GPL, version 3](LICENSE). `motion`, 
 MIT or Apache 2.0. Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0.
 
 Stillbar is an independent project, not affiliated with or endorsed by Microsoft. Windows is a trademark of Microsoft.
+
+Stillbar is a modified fork of [Smooth by fursonek and contributors](https://github.com/fursonek/smooth). The original copyright notices, artwork, and GPL-3.0 license are retained.

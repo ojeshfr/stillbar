@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn names_of_the_files() {
         let exe = Path::new(r"C:\Some.folder\stillbar.exe");
-        assert_eq!(new(exe), Path::new(r"C:\Some.folder\smooth.new.exe"));
+        assert_eq!(new(exe), Path::new(r"C:\Some.folder\stillbar.new.exe"));
         assert_eq!(old(exe).with_extension("").with_extension("exe"), exe);
     }
     /// Something that is not the program must leave the running one alone.
