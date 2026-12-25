@@ -218,7 +218,8 @@ impl<'a, 'p> Ui<'a, 'p> {
         h
     }
     pub fn card(&self, r: Rect) {
-        self.p.fill(r, 16.0, self.c.card);
+        self.p.fill(r, 12.0, self.c.card);
+        self.p.stroke(r, 12.0, 1.0, self.c.line);
     }
     /// Make an area clickable.
     pub fn spot(&mut self, r: Rect, label: &str, glow: f32, act: Act) -> &mut Spot {
@@ -248,8 +249,11 @@ impl<'a, 'p> Ui<'a, 'p> {
             Kind::Normal => (self.c.track, self.c.text),
             Kind::Quiet => (Color::BLACK.alpha(0.0), self.c.dim),
         };
-        let q = (r.h / 2.0).min(14.0);
+        let q = (r.h / 2.0).min(9.0);
         self.p.fill(r, q, bg);
+        if kind == Kind::Normal {
+            self.p.stroke(r, q, 1.0, self.c.line);
+        }
         match glyph {
             Some(gl) if label.is_empty() => self.p.icon(gl, r, 14.0, fg),
             Some(gl) => {
@@ -266,47 +270,81 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn toggle(&mut self, r: Rect, on: bool, label: &str, act: Act) {
         let t = rect(r.right() - 42.0, r.cy() - 12.0, 42.0, 24.0);
         self.p.fill(t, 12.0, if on { self.c.accent } else { self.c.track });
+        if !on {
+            self.p.stroke(t, 12.0, 1.0, self.c.line);
+        }
         let x = if on { t.right() - 12.0 } else { t.x + 12.0 };
-        self.p.circle(x, t.cy(), 8.5, if on { self.c.on_accent } else { self.c.dim });
-        let s = self.spot(r, label, 12.0, act);
+        let knob = if on {
+            self.c.on_accent
+        } else if self.c.dark {
+            self.c.text.alpha(0.88)
+        } else {
+            Color::WHITE
+        };
+        self.p.circle(x, t.cy(), 8.8, knob);
+        if !on && !self.c.dark {
+            self.p.stroke(rect(x - 8.8, t.cy() - 8.8, 17.6, 17.6), 8.8, 1.0, self.c.line);
+        }
+        let s = self.spot(r, label, 8.0, act);
         s.role = Role::Toggle(on);
     }
-    /// A thick slider with an icon inside.
+    /// A thick slider with an icon inside, or a sleek track with a thumb without one.
     pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) {
         let v = value.clamp(0.0, 1.0);
-        let q = r.h / 2.0;
-        self.p.fill(r, q, self.c.track);
-        let fill = rect(r.x, r.y, (r.h + (r.w - r.h) * v).max(r.h), r.h);
-        self.p.fill(fill, q, self.c.accent);
         if let Some(gl) = glyph {
+            let q = (r.h / 2.0).min(12.0);
+            self.p.fill(r, q, self.c.track);
+            self.p.stroke(r, q, 1.0, self.c.line);
+            let fill = rect(r.x, r.y, (r.h + (r.w - r.h) * v).max(r.h), r.h);
+            self.p.fill(fill, q, self.c.accent);
             self.p.icon(gl, rect(r.x, r.y, r.h, r.h), (r.h * 0.44).min(17.0), self.c.on_accent);
+            let s = self.spot(r, label, q, Act::Slide(slide));
+            s.role = Role::Slider;
+            s.glow = None;
+            s.value = v;
+        } else {
+            // A tall one is dragged like the thick sliders (see input.rs), so its thumb travels the same span.
+            let tall = r.h > 26.0;
+            let trk = if tall { rect(r.x + r.h / 2.0, r.cy() - 3.0, r.w - r.h, 6.0) } else { rect(r.x, r.cy() - 3.0, r.w, 6.0) };
+            self.p.fill(trk, 3.0, self.c.track);
+            let fill_w = (trk.w * v).max(if v > 0.0 { 6.0 } else { 0.0 });
+            if fill_w > 0.0 {
+                self.p.fill(rect(trk.x, trk.y, fill_w, trk.h), 3.0, self.c.accent);
+            }
+            let kx = if tall { trk.x + trk.w * v } else { trk.x + 8.5 + (trk.w - 17.0) * v };
+            self.p.circle(kx, trk.cy(), 8.5, if self.c.dark { self.c.text } else { Color::WHITE });
+            self.p.stroke(rect(kx - 8.5, trk.cy() - 8.5, 17.0, 17.0), 8.5, 1.0, if self.c.dark { Color::BLACK.alpha(0.28) } else { self.c.line });
+            let s = self.spot(r, label, 8.0, Act::Slide(slide));
+            s.role = Role::Slider;
+            s.glow = None;
+            s.value = v;
         }
-        let s = self.spot(r, label, q, Act::Slide(slide));
-        s.role = Role::Slider;
-        s.glow = None;
-        s.value = v;
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
-        self.p.fill(r, 12.0, self.c.well);
+        self.p.fill(r, 9.0, self.c.well);
+        self.p.stroke(r, 9.0, 1.0, self.c.line);
         let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
         for ((label, on, act), cell) in items.iter().zip(cells) {
             if *on {
-                self.p.fill(cell, 9.5, self.c.raised);
+                self.p.fill(cell, 6.0, self.c.raised);
+                self.p.stroke(cell, 6.0, 1.0, self.c.line);
             }
             self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, if *on { self.c.text } else { self.c.dim });
-            let s = self.spot(cell, label, 9.5, act.clone());
+            let s = self.spot(cell, label, 6.0, act.clone());
             s.role = Role::Radio(*on);
         }
     }
     pub fn field(&mut self, r: Rect, f: Field, placeholder: &str, glyph: Option<char>, size: f32) {
         let on = self.st.field == Some(f);
-        self.p.fill(r, (r.h / 2.0).min(14.0), if on { self.c.raised } else { self.c.well });
+        let q = (r.h / 2.0).min(9.0);
+        self.p.fill(r, q, if on { self.c.raised } else { self.c.well });
+        self.p.stroke(r, q, 1.0, if on { self.c.accent } else { self.c.line });
         let mut a = r.inset(14.0, 0.0);
         if let Some(gl) = glyph {
             self.p.icon(gl, a.cut_left(18.0), 15.0, self.c.dim);
             a.cut_left(8.0);
         }
-        let s = self.spot(r, placeholder, 14.0, Act::Field(f));
+        let s = self.spot(r, placeholder, q, Act::Field(f));
         s.role = Role::Field;
         s.glow = None;
         self.edit(a, f, placeholder, size);
@@ -372,8 +410,8 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn empty(&self, r: Rect, glyph: char, title: &str, sub: &str) {
         let a = r.center(r.w - 40.0, 78.0);
         self.p.icon(glyph, rect(a.x, a.y, a.w, 26.0), 22.0, self.c.faint);
-        self.center(title, rect(a.x, a.y + 32.0, a.w, 20.0), 13.0, 600, self.c.dim);
-        self.center(sub, rect(a.x, a.y + 52.0, a.w, 18.0), 12.0, 400, self.c.faint);
+        self.center(title, rect(a.x, a.y + 32.0, a.w, 20.0), 13.5, 600, self.c.dim);
+        self.center(sub, rect(a.x, a.y + 52.0, a.w, 18.0), 12.5, 400, self.c.faint);
     }
 }
 

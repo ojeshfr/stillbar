@@ -46,13 +46,14 @@ pub fn draw(ui: &mut Ui, p: Page) {
         let on = x == p;
         let (gl, name) = page(x);
         if on {
-            ui.out.ring = Some((r, 12.0));
+            ui.p.fill(r, 9.0, c.raised);
+            ui.p.stroke(r, 9.0, 1.0, c.line);
         }
-        ui.spot(r, name, 12.0, Act::Open(What::Settings(x))).role = Role::Radio(on);
+        ui.spot(r, name, 9.0, Act::Open(What::Settings(x))).role = Role::Radio(on);
         let mut q = r.inset(11.0, 0.0);
         ui.p.icon(gl, q.cut_left(18.0), 15.0, if on { c.accent } else { c.dim });
         q.cut_left(11.0);
-        ui.text(name, q, 13.0, if on { 600 } else { 400 }, c.text);
+        ui.text(name, q, 13.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
         if x == Page::About && ui.st.update.newer().is_some() {
             ui.p.circle(r.right() - 14.0, r.cy(), 3.5, c.accent);
         }
@@ -65,7 +66,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
     let h = {
-        let mut l = List { ui, a: rect(0.0, 0.0, a.w, 1e5), dry: true };
+        let mut l = List::new(ui, rect(0.0, 0.0, a.w, 1e5), true);
         rows(&mut l, p);
         1e5 - l.a.h
     };
@@ -74,19 +75,46 @@ pub fn draw(ui: &mut Ui, p: Page) {
 
 pub fn body(ui: &mut Ui, p: Page) {
     let a = ui.p.area();
-    rows(&mut List { ui, a, dry: false }, p);
+    let groups = {
+        let mut l = List::new(ui, a, true);
+        rows(&mut l, p);
+        l.finish()
+    };
+    let c = ui.c;
+    for (top, bottom) in groups {
+        let card = rect(a.x, top, a.w, bottom - top);
+        ui.p.fill(card, 10.0, c.card);
+        ui.p.stroke(card, 10.0, 1.0, c.line);
+    }
+    rows(&mut List::new(ui, a, false), p);
 }
 
 struct List<'u, 'a, 'p> {
     ui: &'u mut Ui<'a, 'p>,
     a: Rect,
     dry: bool,
+    groups: Vec<(f32, f32)>,
+    open: Option<f32>,
+    last_bottom: f32,
 }
 
 type Pick<'x> = (&'x str, bool, Change);
 
-impl List<'_, '_, '_> {
+impl<'u, 'a, 'p> List<'u, 'a, 'p> {
+    fn new(ui: &'u mut Ui<'a, 'p>, a: Rect, dry: bool) -> Self {
+        Self { ui, a, dry, groups: Vec::new(), open: None, last_bottom: 0.0 }
+    }
+    fn flush(&mut self) {
+        if let Some(top) = self.open.take() {
+            self.groups.push((top, self.last_bottom));
+        }
+    }
+    fn finish(mut self) -> Vec<(f32, f32)> {
+        self.flush();
+        self.groups
+    }
     fn section(&mut self, s: &str) {
+        self.flush();
         self.a.cut_top(8.0);
         let r = self.a.cut_top(28.0);
         if !self.dry {
@@ -95,12 +123,18 @@ impl List<'_, '_, '_> {
     }
     /// The frame of one setting, with a control of width `ctl`; returns the place for it.
     fn row(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
-        let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0);
+        let outer = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 });
+        let r = outer.inset(0.0, 3.0);
+        if self.open.is_none() {
+            self.open = Some(outer.y);
+        } else if !self.dry {
+            self.ui.p.fill(rect(outer.x + 16.0, outer.y, outer.w - 32.0, 1.0), 0.0, self.ui.c.line);
+        }
+        self.last_bottom = outer.bottom();
         if self.dry {
             return None;
         }
         let c = self.ui.c;
-        self.ui.p.fill(r, 14.0, c.card);
         let q = r.inset(16.0, 0.0);
         let w = q.w - ctl - 14.0;
         if sub.is_empty() {
@@ -147,6 +181,7 @@ impl List<'_, '_, '_> {
         }
     }
     fn note(&mut self, s: &str) {
+        self.flush();
         let w = self.a.w - 8.0;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
         let r = self.a.cut_top(h + 12.0);
@@ -319,8 +354,9 @@ fn rows(l: &mut List, p: Page) {
                 if let Some(q) = l.row(t, "", 190.0) {
                     let w = l.ui.p.measure(k, 12.5, 600) + 20.0;
                     let r = rect(q.right() - w, q.cy() - 13.0, w, 26.0);
-                    l.ui.p.fill(r, 8.0, l.ui.c.track);
-                    l.ui.center(k, r, 12.5, 600, l.ui.c.dim);
+                    l.ui.p.fill(r, 6.0, l.ui.c.track);
+                    l.ui.p.stroke(r, 6.0, 1.0, l.ui.c.line);
+                    l.ui.center(k, r, 12.0, 600, l.ui.c.dim);
                 }
             }
             l.note(tr("While a window that runs as administrator is in front, Windows keeps these keys to itself."));
@@ -446,7 +482,7 @@ fn accent(l: &mut List) {
     let cur = st.cfg.look.accent.clone();
     let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), 290.0) else { return };
     let c = l.ui.c;
-    let choices = ["", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
+    let choices = ["", "#5b82c4", "#8b7ec8", "#cf729f", "#d6727c", "#d98f54", "#d6b249", "#5ea87a", "#4aa69b"];
     let mut x = q.right();
     for hex in choices.iter().rev() {
         let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);

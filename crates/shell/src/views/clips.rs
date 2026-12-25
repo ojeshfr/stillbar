@@ -41,15 +41,16 @@ pub fn draw(ui: &mut Ui) {
     let mut foot = a.cut_bottom(20.0);
     a.cut_bottom(12.0);
     let n = plural(st.clips.len() as u64, "item", "items", ["rzecz", "rzeczy", "rzeczy"]);
-    let w = ui.p.measure(&n, 11.5, 400) + 4.0;
-    ui.right(&n, foot.cut_right(w), 11.5, 400, c.faint);
+    let w = ui.p.measure(&n, 12.0, 400) + 4.0;
+    ui.right(&n, foot.cut_right(w), 12.0, 400, c.faint);
     for (key, what) in [("Enter", tr("Paste")), ("Ctrl + Enter", tr("Only copy")), ("Ctrl + P", tr("Keep")), ("Del", tr("Delete")), ("Esc", tr("Close"))] {
         let k = foot.cut_left(ui.p.measure(key, 11.0, 600) + 12.0);
-        ui.p.fill(k, 6.0, c.track);
+        ui.p.fill(k, 5.0, c.track);
+        ui.p.stroke(k, 5.0, 1.0, c.line);
         ui.center(key, k, 11.0, 600, c.dim);
         foot.cut_left(7.0);
-        let w = ui.p.measure(what, 11.5, 400) + 18.0;
-        ui.text(what, foot.cut_left(w), 11.5, 400, c.faint);
+        let w = ui.p.measure(what, 12.0, 400) + 18.0;
+        ui.text(what, foot.cut_left(w), 12.0, 400, c.faint);
     }
 
     if st.clips.is_empty() {
@@ -129,12 +130,12 @@ fn choice(ui: &mut Ui, i: &StashItem, q: Rect, radius: f32, n: usize) {
 fn row(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
     let (st, c) = (ui.st, ui.c);
     let q = r.inset(2.0, 1.5);
-    choice(ui, i, q, 14.0, n);
+    choice(ui, i, q, 9.0, n);
     if !ui.p.sees(q) {
         return;
     }
     let mut r = q.inset(5.0, 0.0);
-    tile(ui, i, r.cut_left(44.0).center(43.0, 43.0), 10.0);
+    tile(ui, i, r.cut_left(44.0).center(43.0, 43.0), 8.0);
     r.cut_left(12.0);
     r.cut_right(5.0);
     if i.pinned {
@@ -142,28 +143,28 @@ fn row(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
     }
     ui.text(&title(i), rect(r.x, r.y + 8.0, r.w, 20.0), 13.0, if matches!(i.kind, StashKind::Text(_)) { 400 } else { 600 }, c.text);
     let sub = [ago(st, i.at), about(i)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-    ui.text(&sub, rect(r.x, r.y + 28.0, r.w, 17.0), 11.5, 400, c.dim);
+    ui.text(&sub, rect(r.x, r.y + 28.0, r.w, 17.0), 12.0, 400, c.dim);
 }
 fn cell(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
     let (st, c) = (ui.st, ui.c);
     let q = rect(r.x + 2.0, r.y + 2.0, r.w - 4.0, r.h - 6.0);
-    choice(ui, i, q, 15.0, n);
+    choice(ui, i, q, 10.0, n);
     if !ui.p.sees(q) {
         return;
     }
     let mut a = q.inset(5.0, 5.0);
     let line = a.cut_bottom(20.0);
-    tile(ui, i, a, 11.0);
+    tile(ui, i, a, 8.0);
     if i.pinned {
         let b = rect(a.right() - 25.0, a.y + 5.0, 20.0, 20.0);
         ui.p.fill(b, 10.0, c.accent);
         ui.p.icon(g::PIN, b, 10.0, c.on_accent);
     }
     let when = ago(st, i.at);
-    let w = ui.p.measure(&when, 11.0, 400) + 3.0;
+    let w = ui.p.measure(&when, 11.5, 400) + 3.0;
     let mut line = line.inset(4.0, 0.0);
-    ui.right(&when, line.cut_right(w), 11.0, 400, c.faint);
-    ui.text(&title(i), line, 11.5, 400, c.dim);
+    ui.right(&when, line.cut_right(w), 11.5, 400, c.faint);
+    ui.text(&title(i), line, 12.0, 400, c.dim);
 }
 
 fn base(path: &str) -> &str {
@@ -261,7 +262,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
         facts.push(bytes(p.bytes));
     }
     facts.retain(|f| !f.is_empty());
-    ui.center(&facts.join(" · "), a.cut_bottom(18.0), 11.5, 400, c.dim);
+    ui.center(&facts.join(" · "), a.cut_bottom(18.0), 12.0, 400, c.dim);
     if !matches!(i.kind, StashKind::Text(_)) {
         ui.center(&title(i), a.cut_bottom(22.0), 14.0, 600, c.text);
     }
@@ -287,13 +288,14 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
                 let (t, w) = (t.trim(), a.w - 24.0);
                 let h = ui.p.height(t, 12.5, 400, w).min(120.0);
                 let mut a = a.center(w, 72.0 + 16.0 + 24.0 + 4.0 + h);
-                tile(ui, i, a.cut_top(72.0).center(72.0, 72.0), 20.0);
+                tile(ui, i, a.cut_top(72.0).center(72.0, 72.0), 14.0);
                 a.cut_top(16.0);
                 let site = title(i);
                 ui.center(site.split(['/', '?', '#']).next().unwrap_or(&site), a.cut_top(24.0), 17.0, 600, c.text);
                 a.cut_top(4.0);
                 ui.p.clip(a);
-                ui.p.text(t, a, TextStyle { size: 12.5, weight: 400, align: Align::Center, color: c.accent, wrap: true });
+                let link_col = if c.dark { c.accent.mix(c.text, 0.30) } else { c.accent };
+                ui.p.text(t, a, TextStyle { size: 12.5, weight: 400, align: Align::Center, color: link_col, wrap: true });
                 ui.p.unclip();
             }
             // A few words get the whole place.
@@ -321,7 +323,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
                 ui.text(base(f), r, 12.5, 400, c.text);
             }
         }
-        _ => tile(ui, i, a.center(96.0, 96.0), 22.0),
+        _ => tile(ui, i, a.center(96.0, 96.0), 16.0),
     }
 }
 /// A picture as large as fits, but a small one is not blown up much.
@@ -353,14 +355,15 @@ pub fn shot(ui: &mut Ui) {
     let mut a = ui.p.area().inset(SHOT_PAD, SHOT_PAD);
     let mut foot = a.cut_bottom(SHOT_FOOT);
     a.cut_bottom(8.0);
-    ui.p.fill(a, 18.0, c.well);
+    ui.p.fill(a, 12.0, c.well);
+    ui.p.stroke(a, 12.0, 1.0, c.line);
     if let Some(b) = st.icon(&format!("{BIG}{p}")) {
         let (w, h) = (b.w as f32, b.h as f32);
         let k = (a.w / w).min(a.h / h).min(2.0);
         let r = a.center(w * k, h * k);
-        ui.p.image(&b, r, if r.h > a.h - 2.0 && r.w > a.w - 2.0 { 18.0 } else { 6.0 }, 1.0);
+        ui.p.image(&b, r, if r.h > a.h - 2.0 && r.w > a.w - 2.0 { 12.0 } else { 6.0 }, 1.0);
     }
-    let s = ui.spot(a, &format!("{}: {}", tr("Screenshot"), tr("Draw on it")), 18.0, Act::Edit(p.into()));
+    let s = ui.spot(a, &format!("{}: {}", tr("Screenshot"), tr("Draw on it")), 12.0, Act::Edit(p.into()));
     s.alt = Act::Open(What::Menu(Menu::Stash(i.id)));
     s.take = Some(i.id);
     // Light over it would only dull the picture.
@@ -377,5 +380,5 @@ pub fn shot(ui: &mut Ui) {
     foot.cut_left(8.0);
     foot.cut_right(4.0);
     ui.text(tr("Drag it anywhere"), rect(foot.x, foot.y + 3.0, foot.w, 19.0), 13.0, 600, c.text);
-    ui.text(&about(i), rect(foot.x, foot.y + 21.0, foot.w, 16.0), 11.5, 400, c.dim);
+    ui.text(&about(i), rect(foot.x, foot.y + 21.0, foot.w, 16.0), 12.0, 400, c.dim);
 }

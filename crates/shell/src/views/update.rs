@@ -98,11 +98,11 @@ pub fn draw(ui: &mut Ui) {
         let done = r.w * v;
         for (x, w, back, ink) in [(done, r.w - done, c.track, c.text), (0.0, done, c.accent, c.on_accent)] {
             ui.p.clip(rect(r.x + x, r.y, w, r.h));
-            ui.p.fill(r, 14.0, back);
+            ui.p.fill(r, 9.0, back);
             ui.center(label, r, 13.0, 600, ink);
             ui.p.unclip();
         }
-        ui.spot(r, label, 14.0, Act::None).glow = None;
+        ui.spot(r, label, 9.0, Act::None).glow = None;
         return;
     }
     let mut last = |label: &str, kind, act| {
@@ -127,7 +127,7 @@ pub fn body(ui: &mut Ui) {
             Note::Head(t) => ui.text(t, at, 12.5, 600, c.dim),
             Note::Text(t) => drop(ui.para(t, at, 13.0, c.text)),
             Note::Item(t) => {
-                ui.p.circle(5.0, at.y + 9.0, 2.2, c.accent);
+                ui.p.circle(5.0, at.y + 9.0, 2.0, c.accent);
                 ui.para(t, at, 13.0, c.text);
             }
         }

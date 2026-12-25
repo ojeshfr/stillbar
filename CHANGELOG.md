@@ -3,6 +3,11 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.4.4
+
+- Visual refresh of the Stillbar interface.
+- Stillbar remains a fork of Smooth, under GPL-3.0, with original copyright and authorship retained.
+
 ## 0.4.3
 
 - Corrected the renamed updater filename regression assertion; the first verified Stillbar release candidate.

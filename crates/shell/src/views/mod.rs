@@ -150,12 +150,13 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 /// Corner radius of the glass.
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
-        What::Island(_) => (h / 2.0).min(24.0),
-        What::Menu(_) => 18.0,
-        What::Carried(_) => 15.0,
-        What::Tip(_) => 11.0,
-        What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
-        _ => 28.0,
+        What::Island(smooth_core::config::Island::Pill) => (h / 2.0).min(16.0),
+        What::Island(_) => (h / 2.0).min(13.0),
+        What::Menu(_) => 12.0,
+        What::Carried(_) => 12.0,
+        What::Tip(_) => 8.0,
+        What::Widget(_) | What::Weather | What::Windows(_) => 16.0,
+        _ => 18.0,
     }
 }
 
