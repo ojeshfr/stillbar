@@ -83,7 +83,7 @@ fn releases() {
 fn plan_limits() {
     let look = |p: usage::Plan| {
         for w in &p.windows {
-            let _ = (w.current(1_782_290_000), w.runs_out(1_782_290_000), w.gone(1_782_290_000));
+            let _ = (w.expired(1_782_290_000), w.runs_out(1_782_290_000), w.gone(1_782_290_000));
         }
         let _ = p.main(Default::default(), 1_782_290_000);
     };

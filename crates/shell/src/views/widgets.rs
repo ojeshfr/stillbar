@@ -324,20 +324,21 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     }
     for w in &p.windows {
         let mut l = q.cut_top(LIMIT);
-        let w = w.current(now);
-        let v = w.used / 100.0;
-        let shown = st.cfg.ai.shown(v);
+        // Past its reset: a dash and a bare track until it is read again.
+        let known = (!w.expired(now)).then_some(w.used / 100.0);
+        let v = known.unwrap_or(0.0);
+        let shown = known.map_or(0.0, |v| st.cfg.ai.shown(v));
         let mut t = l.cut_top(20.0);
-        ui.right(&percent(shown), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
+        ui.right(&known.map_or_else(|| "—".into(), |_| percent(shown)), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
         let left = w.resets_at - now;
         let when = match left {
             _ if w.resets_at == 0 => String::new(),
             1.. => format!("{} {}", tr("resets in"), span(left)),
-            _ => tr("just reset").into(),
+            _ => tr("reset passed, no new data").into(),
         };
         let long = ui.p.measure(&when, 12.0, 400) + 6.0;
         ui.right(&when, t.cut_right(long), 12.0, 400, c.faint);
-        ui.text(&window_name(&w), t, 13.0, 400, c.dim);
+        ui.text(&window_name(w), t, 13.0, 400, c.dim);
         let bar = rect(l.x, l.y + 5.0, l.w, 7.0);
         ui.p.fill(bar, 3.5, load_track(&c, v));
         if shown > 0.0 {

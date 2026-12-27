@@ -147,8 +147,8 @@ pub struct App {
     pub unsaved: Unsaved,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
-    /// How full each limit was at the last look: account, limit, length.
-    used_up: HashMap<(String, String, i64), f32>,
+    /// What each limit's next reading is held against: account, limit, length.
+    used_up: HashMap<(String, String, i64), usage::Baseline>,
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
     // The pointer and the keyboard.
@@ -1619,11 +1619,10 @@ impl App {
         let seats = usage::seats(&self.st.cfg.ai, &self.st.accounts);
         let mut news = vec![];
         for (p, seat) in self.st.accounts.iter().zip(seats) {
-            for w in &p.windows {
-                let is = w.current(now);
-                let was = self.used_up.insert((p.id.clone(), w.label.clone(), w.length), is.used);
-                if let Some(t) = was.and_then(|was| usage::turn(was, is.used)).filter(|_| seat != Seat::Hidden) {
-                    news.push((p.name.clone(), t, is));
+            for is in &p.windows {
+                let key = (p.id.clone(), is.label.clone(), is.length);
+                if let Some(t) = usage::look(&mut self.used_up, key, is, now).filter(|_| seat != Seat::Hidden) {
+                    news.push((p.name.clone(), t, is.clone()));
                 }
             }
         }

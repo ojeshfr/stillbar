@@ -2,6 +2,8 @@
 use crate::config::{Ai, Number, Seat};
 use crate::date::{Date, DAY};
 use serde_json::Value;
+use std::collections::HashMap;
+use std::hash::Hash;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Window {
@@ -37,6 +39,38 @@ pub enum Turn {
 }
 const NEARLY: f32 = 90.0;
 
+/// What the next reading of a limit is held against.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Baseline {
+    /// Only ever seen past its reset, so no number is known.
+    Expired,
+    /// The last reading that still held when it was looked at.
+    Read(Window),
+}
+
+/// Takes in one look at a limit and says what is worth telling. A reading past its reset says
+/// nothing and never replaces an earlier baseline.
+pub fn look<K: Eq + Hash>(seen: &mut HashMap<K, Baseline>, key: K, is: &Window, now: i64) -> Option<Turn> {
+    if is.expired(now) {
+        seen.entry(key).or_insert(Baseline::Expired);
+        return None;
+    }
+    match seen.insert(key, Baseline::Read(is.clone()))? {
+        // The first number known for it: running out is still worth telling, being back is not.
+        Baseline::Expired => (is.used >= NEARLY).then_some(Turn::NearlyOut),
+        Baseline::Read(was) => news(&was, is, now),
+    }
+}
+
+/// What a new reading says after an earlier one of the same limit.
+fn news(was: &Window, is: &Window, now: i64) -> Option<Turn> {
+    // Past the earlier reset this is another period, which can run out all over again.
+    if was.expired(now) && is.used >= NEARLY {
+        return Some(Turn::NearlyOut);
+    }
+    turn(was.used, is.used)
+}
+
 /// What happened between two readings of the same limit, in per cent.
 pub fn turn(was: f32, is: f32) -> Option<Turn> {
     match (was >= NEARLY, is >= NEARLY) {
@@ -47,10 +81,10 @@ pub fn turn(was: f32, is: f32) -> Option<Turn> {
 }
 
 impl Window {
-    /// The window as of `now`: after its reset nothing is used.
-    pub fn current(&self, now: i64) -> Window {
-        let over = self.resets_at > 0 && now >= self.resets_at;
-        Window { used: if over { 0.0 } else { self.used }, ..self.clone() }
+    /// Its reset has come since it was read. How much is used by now is not known until it is read
+    /// again: time going by says nothing about what was used since.
+    pub fn expired(&self, now: i64) -> bool {
+        self.resets_at > 0 && now >= self.resets_at
     }
     /// How much of its time has gone by, 0–1.
     pub fn gone(&self, now: i64) -> Option<f32> {
@@ -72,18 +106,19 @@ impl Window {
 
 impl Plan {
     /// The one number that stands for the whole plan. `None` if the plan does not say what was asked
-    /// for: another period never stands in for it.
+    /// for, or that reading is past its reset: another period never stands in for it.
     pub fn main(&self, which: Number, now: i64) -> Option<Window> {
         // A limit on everything says more than one on a single model.
         let whole: Vec<_> = self.windows.iter().filter(|w| w.label.is_empty()).collect();
         let from = if whole.is_empty() { self.windows.iter().collect() } else { whole };
-        let from = from.into_iter().map(|w| w.current(now));
-        match which {
-            Number::Fullest => from.max_by(|a, b| a.used.total_cmp(&b.used)),
+        let from = from.into_iter();
+        let found = match which {
+            Number::Fullest => from.filter(|w| !w.expired(now)).max_by(|a, b| a.used.total_cmp(&b.used)),
             // The same spans the panel calls a session and a week. Of no known length is neither.
-            Number::Session => from.filter(|w| w.length > 0 && w.length < 2 * DAY).min_by_key(|w| w.length),
-            Number::Week => from.filter(|w| (2 * DAY..11 * DAY).contains(&w.length)).min_by_key(|w| (w.length - 7 * DAY).abs()),
-        }
+            Number::Session => from.filter(|w| w.length > 0 && w.length < 2 * DAY).min_by_key(|w| (w.length, w.expired(now))),
+            Number::Week => from.filter(|w| (2 * DAY..11 * DAY).contains(&w.length)).min_by_key(|w| ((w.length - 7 * DAY).abs(), w.expired(now))),
+        };
+        found.filter(|w| !w.expired(now)).cloned()
     }
 }
 
@@ -466,9 +501,96 @@ mod tests {
     fn predicts() {
         let w = win(80.0, 18000, 18000);
         assert!(w.runs_out(9000).is_some_and(|s| (s - 2250).abs() < 3));
-        assert_eq!((w.current(18000).used, win(80.0, 0, 0).current(5).used), (0.0, 80.0));
         assert_eq!((w.gone(9000), w.gone(-1), w.gone(18000)), (Some(0.5), None, None));
         assert_eq!((win(30.0, 7 * DAY, 7 * DAY).runs_out(5 * DAY), win(9.0, 18000, 18000).runs_out(10), win(50.0, 0, 0).runs_out(5)), (None, None, None));
+    }
+    #[test]
+    fn a_reading_expires_at_its_reset_and_not_before() {
+        let w = win(80.0, 1000, 18000);
+        assert_eq!([w.expired(999), w.expired(1000), w.expired(1001), w.expired(i64::MAX)], [false, true, true, true]);
+        assert!(!win(80.0, 0, 18000).expired(i64::MAX), "nobody said when it resets");
+    }
+    #[test]
+    fn a_passed_reset_makes_up_no_number() {
+        for (length, which) in [(5 * 3600, Number::Session), (7 * DAY, Number::Week)] {
+            let p = plan(&[win(80.0, 1000, length)]);
+            let kept = p.clone();
+            for which in [which, Number::Fullest] {
+                assert_eq!(p.main(which, 999), Some(win(80.0, 1000, length)));
+                for now in [1000, 1001, 1000 + 3 * length] {
+                    assert_eq!(p.main(which, now), None, "{which:?} at {now}");
+                }
+            }
+            assert_eq!(p, kept, "neither the number nor the reset moves");
+        }
+    }
+    #[test]
+    fn a_fresh_window_stays_beside_an_expired_one() {
+        let (session, week) = (win(95.0, 1000, 5 * 3600), win(30.0, 9000, 7 * DAY));
+        let p = plan(&[session, week.clone()]);
+        assert_eq!(p.main(Number::Session, 1000), None, "the week does not stand in");
+        assert_eq!(p.main(Number::Week, 1000), Some(week.clone()));
+        assert_eq!(p.main(Number::Fullest, 1000), Some(week));
+    }
+    #[test]
+    fn of_two_alike_the_one_still_known_speaks() {
+        let model = |label: &str, resets_at| Window { label: label.into(), ..win(40.0, resets_at, 5 * 3600) };
+        let p = plan(&[model("A", 1000), model("B", 9000)]);
+        assert_eq!(p.main(Number::Session, 1000), Some(model("B", 9000)));
+    }
+    #[test]
+    fn only_a_new_reading_brings_the_number_back() {
+        let line = |used: u32, resets_at: i64| format!(r#"{{"rate_limits":{{"primary":{{"used_percent":{used},"resets_at":{resets_at}}}}}}}"#);
+        let old = codex(&line(80, 1000), 500).unwrap();
+        // Read again later, but saying the same about the same period.
+        let again = merge(vec![old.clone(), codex(&line(80, 1000), 1500).unwrap()]);
+        assert_eq!((again[0].seen, again[0].main(Number::Session, 1500)), (1500, None));
+        let new = merge(vec![old, codex(&line(7, 19000), 1600).unwrap()]);
+        assert_eq!(new[0].main(Number::Session, 1600), Some(win(7.0, 19000, 5 * 3600)));
+    }
+    #[test]
+    fn news_comes_from_readings() {
+        let w = |used, resets_at| win(used, resets_at, 5 * 3600);
+        assert_eq!(news(&w(95.0, 1000), &w(2.0, 19000), 1200), Some(Turn::Fresh));
+        assert_eq!(news(&w(95.0, 1000), &w(92.0, 19000), 1200), Some(Turn::NearlyOut), "a new period ran out again");
+        assert_eq!(news(&w(95.0, 19000), &w(96.0, 19000), 1200), None);
+        assert_eq!(news(&w(10.0, 19000), &w(91.0, 19000), 1200), Some(Turn::NearlyOut));
+        assert_eq!(news(&w(10.0, 1000), &w(12.0, 19000), 1200), None);
+    }
+    #[test]
+    fn a_first_sight_past_its_reset_still_warns_of_the_next_reading() {
+        let w = |used, resets_at| win(used, resets_at, 5 * 3600);
+        for (used, told) in [(95.0, Some(Turn::NearlyOut)), (90.0, Some(Turn::NearlyOut)), (89.0, None), (2.0, None)] {
+            let mut seen = HashMap::new();
+            assert_eq!(look(&mut seen, "k", &w(80.0, 1000), 5000), None);
+            assert_eq!(seen["k"], Baseline::Expired, "no number is kept");
+            assert_eq!(look(&mut seen, "k", &w(used, 19000), 5100), told, "{used}");
+            assert_eq!(look(&mut seen, "k", &w(used, 19000), 5200), None, "said once");
+        }
+    }
+    #[test]
+    fn the_clock_alone_says_nothing() {
+        for used in [10.0, 95.0] {
+            let w = win(used, 1000, 5 * 3600);
+            // Seen first before its reset, or only after it.
+            for times in [[500, 999, 1000, 90000], [5000, 5001, 9000, 90000]] {
+                let mut seen = HashMap::new();
+                for now in times {
+                    assert_eq!(look(&mut seen, "k", &w, now), None, "{used} at {now}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn an_expired_reading_keeps_the_earlier_baseline() {
+        let w = |used, resets_at| win(used, resets_at, 5 * 3600);
+        for (next, told) in [(2.0, Turn::Fresh), (96.0, Turn::NearlyOut)] {
+            let mut seen = HashMap::new();
+            assert_eq!(look(&mut seen, "k", &w(95.0, 1000), 500), None);
+            assert_eq!(look(&mut seen, "k", &w(95.0, 1000), 1100), None);
+            assert_eq!(seen["k"], Baseline::Read(w(95.0, 1000)));
+            assert_eq!(look(&mut seen, "k", &w(next, 19000), 1200), Some(told));
+        }
     }
     #[test]
     fn says_it_once() {
