@@ -183,6 +183,47 @@ fn moment(v: &Value) -> Option<i64> {
     Some(t)
 }
 
+/// A record timestamp suitable for anchoring a relative Codex deadline.
+fn record_time(v: &Value) -> Option<i64> {
+    if let Some(n) = v.as_f64() {
+        return (n > 0.0).then(|| moment(v)).flatten().filter(|t| *t > 0);
+    }
+    let s = v.as_str()?;
+    let b = s.as_bytes();
+    if !s.is_ascii() || b.len() < 20 || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    if b[4] != b'-' || b[7] != b'-' ||
+        !b[..4].iter().chain(&b[5..7]).chain(&b[8..10]).all(u8::is_ascii_digit) {
+        return None;
+    }
+    let number = |a: usize, z: usize| {
+        let field = s.get(a..z)?;
+        field.bytes().all(|c| c.is_ascii_digit()).then(|| field.parse::<u32>().ok()).flatten()
+    };
+    if number(11, 13)? > 23 || number(14, 16)? > 59 || number(17, 19)? > 59 {
+        return None;
+    }
+    let mut i = 19;
+    if b.get(i) == Some(&b'.') {
+        i += 1;
+        let start = i;
+        while b.get(i).is_some_and(u8::is_ascii_digit) { i += 1; }
+        if i == start { return None; }
+    }
+    let zone = s.get(i..)?;
+    if zone != "Z" {
+        let z = zone.as_bytes();
+        if z.len() != 6 || !matches!(z[0], b'+' | b'-') || z[3] != b':' {
+            return None;
+        }
+        if number(i + 1, i + 3)? > 23 || number(i + 4, i + 6)? > 59 {
+            return None;
+        }
+    }
+    moment(v).filter(|t| *t > 0)
+}
+
 /// What Claude Code passes to a status line command on stdin.
 pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     let v: Value = serde_json::from_str(json).ok()?;
@@ -204,7 +245,11 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
         for k in ["primary", "secondary"] {
             let Some(w) = limits.get(k).filter(|w| w.is_object()) else { continue };
             let long = num(w, &["window_minutes"]).map(|m| length(Some(m))).unwrap_or(if k == "primary" { 5 * 3600 } else { 7 * DAY });
-            let Some(resets_at) = num(w, &["resets_at", "resetsAt", "reset_at"]).map(secs).or_else(|| moment(v.get("timestamp")?).and_then(|at| at.checked_add(secs(num(w, &["resets_in_seconds"])?)))) else { continue };
+            let Some(resets_at) = num(w, &["resets_at", "resetsAt", "reset_at"]).map(secs).or_else(|| record_time(v.get("timestamp")?).and_then(|at| {
+                let delta = num(w, &["resets_in_seconds"])?;
+                if !delta.is_finite() || delta < 0.0 { return None; }
+                at.checked_add(secs(delta)).filter(|t| *t > 0)
+            })) else { continue };
             let Some(used) = num(w, &["used_percent", "usedPercent"]) else { continue };
             windows.push(Window { label: String::new(), used: used as f32, resets_at, length: long });
         }
@@ -429,6 +474,22 @@ mod tests {
         let unknown = r#"{"rate_limits":{"primary":{"used_percent":95,"resets_in_seconds":50}}}"#;
         assert!(codex(unknown, 300).is_none());
         assert_eq!(codex(&format!("{line}\nmalformed rate_limits"), 300).unwrap().windows[0].resets_at, 150);
+    }
+
+    #[test]
+    fn codex_rejects_invalid_relative_deadline_evidence() {
+        let line = |stamp: &str, delta: &str| format!(r#"{{"timestamp":{stamp},"rate_limits":{{"primary":{{"used_percent":95,"resets_in_seconds":{delta}}}}}}}"#);
+        assert_eq!(codex(&line(r#""1970-01-01T02:02:00+02:00""#, "30"), 500).unwrap().windows[0].resets_at, 150);
+        assert_eq!(codex(&line(r#""1970-01-01T00:02:00.250Z""#, "30"), 500).unwrap().windows[0].resets_at, 150);
+        for stamp in ["0", "-1", r#""1970-01-01T00:00:00Z""#, r#""1970-01-01T00:02:00+0200""#, r#""1970-01-01T25:02:00Z""#, r#""1970-01-01T+1:02:00Z""#, r#""1970-01-01T00:+2:00Z""#, r#""1970-01-01T00:02:00++1:00""#, r#""1970-01-01T00:02:00+00:99""#, r#""1970-01-01X00:02:00Z""#] {
+            assert!(codex(&line(stamp, "30"), 500).is_none(), "{stamp}");
+        }
+        assert!(codex(&line("120", "-30"), 500).is_none());
+        let older = line("120", "30");
+        let newer = line("0", "30");
+        assert_eq!(codex(&format!("{older}\n{newer}"), 500).unwrap().windows[0].resets_at, 150);
+        let sibling = r#"{"timestamp":0,"rate_limits":{"primary":{"used_percent":95,"resets_in_seconds":30},"secondary":{"used_percent":50,"resets_at":900}}}"#;
+        assert_eq!(codex(sibling, 500).unwrap().windows[0].resets_at, 900);
     }
 
     const AGY: &str =r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.7431396245956421,"reset_time":"2027-01-01T06:43:34Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.8603018522262573,"reset_time":"2026-12-25T21:22:00Z"}]}]}},"usage":{"total_tokens":0}}"#;
