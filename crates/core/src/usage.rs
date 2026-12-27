@@ -204,7 +204,7 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
         for k in ["primary", "secondary"] {
             let Some(w) = limits.get(k).filter(|w| w.is_object()) else { continue };
             let long = num(w, &["window_minutes"]).map(|m| length(Some(m))).unwrap_or(if k == "primary" { 5 * 3600 } else { 7 * DAY });
-            let Some(resets_at) = num(w, &["resets_at", "resetsAt", "reset_at"]).map(secs).or_else(|| num(w, &["resets_in_seconds"]).map(|t| seen + secs(t))) else { continue };
+            let Some(resets_at) = num(w, &["resets_at", "resetsAt", "reset_at"]).map(secs).or_else(|| moment(v.get("timestamp")?).and_then(|at| at.checked_add(secs(num(w, &["resets_in_seconds"])?)))) else { continue };
             let Some(used) = num(w, &["used_percent", "usedPercent"]) else { continue };
             windows.push(Window { label: String::new(), used: used as f32, resets_at, length: long });
         }
@@ -337,7 +337,7 @@ mod tests {
     }
     #[test]
     fn reads_the_last_codex_line() {
-        let f = "{\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":10.0,\"window_minutes\":300,\"resets_at\":50}}}}\n{\"x\":1}\n{\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":46.0,\"window_minutes\":300,\"resets_at\":99},\"secondary\":{\"used_percent\":61.0,\"window_minutes\":10080,\"resets_in_seconds\":10}}}}\nbroken rate_limits";
+        let f = "{\"timestamp\":100,\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":10.0,\"window_minutes\":300,\"resets_at\":50}}}}\n{\"x\":1}\n{\"timestamp\":100,\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":46.0,\"window_minutes\":300,\"resets_at\":99},\"secondary\":{\"used_percent\":61.0,\"window_minutes\":10080,\"resets_in_seconds\":10}}}}\nbroken rate_limits";
         assert_eq!(codex(f, 100).unwrap().windows, [win(46.0, 99, 18000), win(61.0, 110, 7 * DAY)]);
     }
     #[test]
@@ -412,6 +412,23 @@ mod tests {
         assert_eq!(week.main(Number::Session, 100), None);
         let session = codex(r#"{"rate_limits":{"primary":{"used_percent":42,"resets_at":1000},"secondary":{"used_percent":70}}}"#, 100).unwrap();
         assert_eq!(session.main(Number::Week, 100), None);
+    }
+
+    #[test]
+    fn codex_relative_reset_uses_record_time_not_file_time() {
+        let line = r#"{"timestamp":100,"payload":{"rate_limits":{"primary":{"used_percent":95,"resets_in_seconds":50}}}}"#;
+        let first = codex(line, 110).unwrap();
+        let repeated = codex(line, 300).unwrap();
+        assert_eq!(first.windows[0].resets_at, 150);
+        assert_eq!(repeated.windows[0].resets_at, 150);
+        assert!(repeated.main(Number::Session, 300).is_none());
+        let fresh = line.replace("100", "400");
+        assert_eq!(codex(&fresh, 500).unwrap().windows[0].resets_at, 450);
+        let absolute = r#"{"rate_limits":{"primary":{"used_percent":95,"resets_at":900,"resets_in_seconds":50}}}"#;
+        assert_eq!(codex(absolute, 300).unwrap().windows[0].resets_at, 900);
+        let unknown = r#"{"rate_limits":{"primary":{"used_percent":95,"resets_in_seconds":50}}}"#;
+        assert!(codex(unknown, 300).is_none());
+        assert_eq!(codex(&format!("{line}\nmalformed rate_limits"), 300).unwrap().windows[0].resets_at, 150);
     }
 
     const AGY: &str =r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.7431396245956421,"reset_time":"2027-01-01T06:43:34Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.8603018522262573,"reset_time":"2026-12-25T21:22:00Z"}]}]}},"usage":{"total_tokens":0}}"#;
