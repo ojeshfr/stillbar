@@ -45,6 +45,10 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
     (W, (PAD + HEAD + notes + trouble(st, sh) + 18.0 + FOOT + PAD - 4.0).min(ctx.h - 24.0))
 }
 
+fn has_checked(looked: Option<i64>) -> bool {
+    looked.is_some()
+}
+
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let u = &st.update;
@@ -65,6 +69,7 @@ pub fn draw(ui: &mut Ui) {
         (_, true) => tr("You have {}").replace("{}", &own.to_string()),
         // Nobody knows whether it is the newest.
         (Stage::Failed(_), _) => tr("You have {}").replace("{}", &own.to_string()),
+        (_, _) if !has_checked(u.looked) => tr("You have {}").replace("{}", &own.to_string()),
         _ => tr("This is the newest version").into(),
     };
     ui.text(&sub, rect(head.x, head.y + 26.0, head.w, 18.0), 12.5, 400, c.dim);
@@ -139,5 +144,16 @@ pub fn body(ui: &mut Ui) {
                 ui.para(t, at, 13.0, c.text);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_checked;
+
+    #[test]
+    fn unchecked_installation_has_no_confirmed_latest_version() {
+        assert!(!has_checked(None));
+        assert!(has_checked(Some(100)));
     }
 }
