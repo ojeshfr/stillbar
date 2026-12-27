@@ -91,8 +91,8 @@ fn detail(st: &State, i: Island) -> String {
         Island::Disk => s.disks.first().map_or(String::new(), |d| format!("{}: {} {}", d.letter, bytes(d.free), tr("free"))),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
-            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
-            let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
+            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, w.map_or_else(|| tr("not known").into(), |w| percent(st.cfg.ai.shown(w.used / 100.0))))).collect();
+            let what = if st.cfg.ai.count == Count::Left && on_bar(st).any(|x| x.1.is_some()) { format!("{} ", tr("Left:")) } else { String::new() };
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
@@ -137,10 +137,10 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     }
 }
 
-/// The AI accounts on the bar, each with the limit that stands for it.
-fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
+/// The AI accounts on the bar, each with the limit that stands for it, if it says the one asked for.
+fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, Option<smooth_core::usage::Window>)> {
     let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
-    st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number, utc(st))?)))
+    st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).map(|(p, _)| (p, p.main(st.cfg.ai.number, utc(st))))
 }
 
 pub fn percent(v: f32) -> String {
@@ -332,11 +332,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Ai => {
             let mut any = false;
             let cfg = &st.cfg.ai;
-            if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
+            // A ring alone cannot say "not known": an empty one would read as a number.
+            if cfg.detail == Detail::Rings && on_bar(st).any(|x| x.1.is_some()) {
                 // One small thing, quiet until a limit is nearly used up. The rest is a click away.
                 f.x = (f.h - 24.0) / 2.0;
                 f.add(24.0, |ui, r| {
-                    for (i, (_, w)) in on_bar(st).take(3).enumerate() {
+                    for (i, w) in on_bar(st).filter_map(|x| x.1).take(3).enumerate() {
                         let v = w.used / 100.0;
                         ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
                     }
@@ -345,17 +346,19 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 return;
             }
             for (p, w) in on_bar(st) {
-                let v = w.used / 100.0;
-                let shown = cfg.shown(v);
+                // Not known: a bare track and a dash, never a number.
+                let v = w.map(|w| w.used / 100.0);
+                let shown = v.map(|v| cfg.shown(v));
+                let (arc, full) = (shown.unwrap_or(0.0), v.unwrap_or(0.0));
                 f.gap(if any { 12.0 } else { 0.0 });
                 any = true;
-                f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
+                f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, arc, load_color(&c, full), load_track(&c, full)));
                 f.gap(7.0);
                 if cfg.detail == Detail::Names {
                     f.text(&p.name, 12.5, 400, c.dim);
                     f.gap(5.0);
                 }
-                f.sized(&percent(shown), "88%", 13.0, 600, c.text);
+                f.sized(&shown.map_or_else(|| "—".into(), percent), "88%", 13.0, 600, c.text);
             }
             if !any {
                 f.icon(g::BOLT, 14.0, c.dim);

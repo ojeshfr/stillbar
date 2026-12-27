@@ -71,7 +71,8 @@ impl Window {
 }
 
 impl Plan {
-    /// The one number that stands for the whole plan.
+    /// The one number that stands for the whole plan. `None` if the plan does not say what was asked
+    /// for: another period never stands in for it.
     pub fn main(&self, which: Number, now: i64) -> Option<Window> {
         // A limit on everything says more than one on a single model.
         let whole: Vec<_> = self.windows.iter().filter(|w| w.label.is_empty()).collect();
@@ -79,8 +80,9 @@ impl Plan {
         let from = from.into_iter().map(|w| w.current(now));
         match which {
             Number::Fullest => from.max_by(|a, b| a.used.total_cmp(&b.used)),
-            Number::Session => from.min_by_key(|w| w.length),
-            Number::Week => from.min_by_key(|w| (w.length - 7 * DAY).abs()),
+            // The same spans the panel calls a session and a week. Of no known length is neither.
+            Number::Session => from.filter(|w| w.length > 0 && w.length < 2 * DAY).min_by_key(|w| w.length),
+            Number::Week => from.filter(|w| (2 * DAY..11 * DAY).contains(&w.length)).min_by_key(|w| (w.length - 7 * DAY).abs()),
         }
     }
 }
@@ -167,8 +169,9 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
         for k in ["primary", "secondary"] {
             let Some(w) = limits.get(k).filter(|w| w.is_object()) else { continue };
             let long = num(w, &["window_minutes"]).map(|m| length(Some(m))).unwrap_or(if k == "primary" { 5 * 3600 } else { 7 * DAY });
-            let resets_at = num(w, &["resets_at", "resetsAt", "reset_at"]).map(secs).or_else(|| num(w, &["resets_in_seconds"]).map(|t| seen + secs(t)))?;
-            windows.push(Window { label: String::new(), used: num(w, &["used_percent", "usedPercent"])? as f32, resets_at, length: long });
+            let Some(resets_at) = num(w, &["resets_at", "resetsAt", "reset_at"]).map(secs).or_else(|| num(w, &["resets_in_seconds"]).map(|t| seen + secs(t))) else { continue };
+            let Some(used) = num(w, &["used_percent", "usedPercent"]) else { continue };
+            windows.push(Window { label: String::new(), used: used as f32, resets_at, length: long });
         }
         (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, spare: 0 })
     })
@@ -302,7 +305,81 @@ mod tests {
         let f = "{\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":10.0,\"window_minutes\":300,\"resets_at\":50}}}}\n{\"x\":1}\n{\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":46.0,\"window_minutes\":300,\"resets_at\":99},\"secondary\":{\"used_percent\":61.0,\"window_minutes\":10080,\"resets_in_seconds\":10}}}}\nbroken rate_limits";
         assert_eq!(codex(f, 100).unwrap().windows, [win(46.0, 99, 18000), win(61.0, 110, 7 * DAY)]);
     }
-    const AGY: &str = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.7431396245956421,"reset_time":"2027-01-01T06:43:34Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.8603018522262573,"reset_time":"2026-12-25T21:22:00Z"}]}]}},"usage":{"total_tokens":0}}"#;
+    #[test]
+    fn incomplete_codex_window_does_not_hide_valid_sibling() {
+        let input = r#"{"rate_limits":{"primary":{"used_percent":42,"resets_at":1000},"secondary":{"used_percent":70}}}"#;
+        let plan = codex(input, 100).unwrap();
+        assert_eq!(plan.windows, [win(42.0, 1000, 18000)]);
+        let reversed = r#"{"rate_limits":{"primary":{"used_percent":42},"secondary":{"used_percent":70,"resets_at":2000}}}"#;
+        assert_eq!(codex(reversed, 100).unwrap().windows, [win(70.0, 2000, 7 * DAY)]);
+    }
+
+    fn plan(windows: &[Window]) -> Plan {
+        Plan { windows: windows.to_vec(), ..Default::default() }
+    }
+    #[test]
+    fn a_week_does_not_stand_in_for_a_session() {
+        let p = plan(&[win(70.0, 0, 7 * DAY)]);
+        assert_eq!(p.main(Number::Session, 0), None);
+        assert_eq!(p.main(Number::Week, 0).unwrap().used, 70.0);
+        assert_eq!(p.main(Number::Fullest, 0).unwrap().used, 70.0);
+    }
+    #[test]
+    fn a_session_does_not_stand_in_for_a_week() {
+        let p = plan(&[win(42.0, 0, 5 * 3600)]);
+        assert_eq!(p.main(Number::Week, 0), None);
+        assert_eq!(p.main(Number::Session, 0).unwrap().used, 42.0);
+        assert_eq!(p.main(Number::Fullest, 0).unwrap().used, 42.0);
+    }
+    #[test]
+    fn with_both_windows_each_choice_finds_its_own() {
+        let (session, week) = (win(20.0, 0, 5 * 3600), win(60.0, 0, 7 * DAY));
+        for p in [plan(&[session.clone(), week.clone()]), plan(&[week.clone(), session.clone()])] {
+            assert_eq!(p.main(Number::Session, 0), Some(session.clone()));
+            assert_eq!(p.main(Number::Week, 0), Some(week.clone()));
+            assert_eq!(p.main(Number::Fullest, 0), Some(week.clone()));
+        }
+    }
+    #[test]
+    fn a_model_limit_does_not_fill_in_for_the_whole_plan() {
+        let model = |length| Window { label: "Model".into(), ..win(90.0, 0, length) };
+        assert_eq!(plan(&[win(10.0, 0, 7 * DAY), model(5 * 3600)]).main(Number::Session, 0), None);
+        assert_eq!(plan(&[win(10.0, 0, 5 * 3600), model(7 * DAY)]).main(Number::Week, 0), None);
+        // With nothing on the whole plan, a model speaks for it, but only for its own period.
+        let only = plan(&[model(5 * 3600)]);
+        assert_eq!(only.main(Number::Session, 0), Some(model(5 * 3600)));
+        assert_eq!(only.main(Number::Week, 0), None);
+        let only = plan(&[model(7 * DAY)]);
+        assert_eq!(only.main(Number::Week, 0), Some(model(7 * DAY)));
+        assert_eq!(only.main(Number::Session, 0), None);
+    }
+    #[test]
+    fn periods_of_other_lengths() {
+        let of = |length, which| plan(&[win(1.0, 0, length)]).main(which, 0).is_some();
+        for (length, session, week) in [
+            (0, false, false),
+            (3600, true, false),
+            (DAY, true, false),
+            (2 * DAY - 1, true, false),
+            (2 * DAY, false, true),
+            (7 * DAY - 60, false, true),
+            (11 * DAY - 1, false, true),
+            (11 * DAY, false, false),
+            (31 * DAY, false, false),
+        ] {
+            assert_eq!((of(length, Number::Session), of(length, Number::Week), of(length, Number::Fullest)), (session, week, true), "{length}");
+        }
+        assert_eq!(plan(&[]).main(Number::Session, 0), None);
+    }
+    #[test]
+    fn a_codex_window_left_alone_keeps_its_period() {
+        let week = codex(r#"{"rate_limits":{"primary":{"used_percent":42},"secondary":{"used_percent":70,"resets_at":2000}}}"#, 100).unwrap();
+        assert_eq!(week.main(Number::Session, 100), None);
+        let session = codex(r#"{"rate_limits":{"primary":{"used_percent":42,"resets_at":1000},"secondary":{"used_percent":70}}}"#, 100).unwrap();
+        assert_eq!(session.main(Number::Week, 100), None);
+    }
+
+    const AGY: &str =r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.7431396245956421,"reset_time":"2027-01-01T06:43:34Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.8603018522262573,"reset_time":"2026-12-25T21:22:00Z"}]}]}},"usage":{"total_tokens":0}}"#;
     #[test]
     fn reads_antigravity() {
         let p = antigravity(AGY, 7).unwrap();

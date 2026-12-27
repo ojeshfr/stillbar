@@ -394,6 +394,7 @@ What is used = Ile zużyto
 what is left = ile zostało
 what is used = ile zużyto
 {} left = zostało {}
+not known = nieznane
 Left: = Zostało:
 How much to show = Ile pokazywać
 A click always shows everything = Kliknięcie zawsze pokazuje wszystko
