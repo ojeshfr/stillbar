@@ -133,6 +133,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Clips,
             }
         }
+        "about-update-failed" => {
+            st.update = new_version(true);
+            st.update.stage = Stage::Failed("GitHub does not answer".into());
+            What::Settings(Page::About)
+        }
         "about" => {
             st.update = new_version(true);
             What::Settings(Page::About)

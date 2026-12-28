@@ -469,13 +469,13 @@ fn rows(l: &mut List, p: Page) {
             let u = &st.update;
             let title = format!("{} {}", tr("Version"), Version::own());
             let last = || u.looked.map_or(String::new(), |t| format!("{} {}", tr("looked at"), st.clock(minutes(t))));
-            match (&u.stage, u.newer()) {
-                (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
-                (_, Some(r)) => l.button(&title, &tr("Stillbar {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
-                (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
-                (Stage::Failed(e), _) => l.button(&title, e, tr("Check for updates"), Act::LookForUpdate),
-                (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Check for updates"), Act::LookForUpdate),
-                (Stage::Rest, None) => l.button(&title, "", tr("Check for updates"), Act::LookForUpdate),
+            match update_row(u) {
+                UpdateRow::Busy => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
+                UpdateRow::Failed(e) => l.button(&title, e, tr("Check for updates"), Act::LookForUpdate),
+                UpdateRow::Available(r) => l.button(&title, &tr("Stillbar {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
+                UpdateRow::Looking => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
+                UpdateRow::Current => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Check for updates"), Act::LookForUpdate),
+                UpdateRow::Unchecked => l.button(&title, "", tr("Check for updates"), Act::LookForUpdate),
             }
             l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
@@ -514,4 +514,35 @@ fn accent(l: &mut List) {
 fn short_url(u: &str) -> String {
     let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);
     format!("{host}/…")
+}
+
+enum UpdateRow<'a> {
+    Busy, Failed(&'a str), Available(&'a smooth_core::release::Release), Looking, Current, Unchecked,
+}
+
+fn update_row(u: &Update) -> UpdateRow<'_> {
+    match (&u.stage, u.newer()) {
+        (Stage::Fetching(_) | Stage::Ready, _) => UpdateRow::Busy,
+        (Stage::Failed(e), _) => UpdateRow::Failed(e),
+        (_, Some(r)) => UpdateRow::Available(r),
+        (Stage::Looking, _) => UpdateRow::Looking,
+        (Stage::Rest, None) if u.looked.is_some() => UpdateRow::Current,
+        (Stage::Rest, None) => UpdateRow::Unchecked,
+    }
+}
+
+#[cfg(test)]
+mod update_row_tests {
+    use super::*;
+    #[test]
+    fn failure_with_cached_newer_release_shows_retry_row() {
+        let mut u = Update::default();
+        u.release = Some(smooth_core::release::Release {
+            version: Version(u32::MAX, 0, 0), notes: vec![], url: String::new(),
+            api: String::new(), size: 1, sum: String::new(), page: String::new(),
+        });
+        u.stage = Stage::Failed("offline".into());
+        assert!(u.newer().is_some());
+        assert!(matches!(update_row(&u), UpdateRow::Failed("offline")));
+    }
 }
