@@ -14,7 +14,7 @@ const TOP: usize = 6;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
-pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
+pub fn size(st: &State, sh: &smooth_compose::painter::Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
         What::Weather => (400.0, 376.0),
@@ -27,7 +27,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
-            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
+            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st, sh) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
@@ -273,12 +273,12 @@ fn trouble(p: &Plan, now: i64) -> Option<String> {
     let soon = p.windows.iter().filter(|w| w.used < 99.5).filter_map(|w| Some((w.runs_out(now)?, w)));
     soon.min_by_key(|s| s.0).map(|(s, w)| format!("{}: {} {}", window_name(w), tr("at this pace runs out in"), span(s)))
 }
-fn plan_height(p: &Plan, now: i64) -> f32 {
+fn plan_height(p: &Plan, now: i64, sh: &smooth_compose::painter::Shared) -> f32 {
     let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8;
-    26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE + 10.0
+    26.0 + HEAD + p.windows.iter().map(|w| row_height(w, sh)).sum::<f32>() + lines as f32 * LINE + 10.0
 }
-fn plans_height(st: &State) -> f32 {
-    plans(st).map(|p| plan_height(p, utc(st))).sum()
+fn plans_height(st: &State, sh: &smooth_compose::painter::Shared) -> f32 {
+    plans(st).map(|p| plan_height(p, utc(st), sh)).sum()
 }
 
 fn limits(ui: &mut Ui, mut a: Rect) {
@@ -296,7 +296,7 @@ fn limits(ui: &mut Ui, mut a: Rect) {
         ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
         return;
     }
-    ui.out.body = Some((a, plans_height(st)));
+    ui.out.body = Some((a, plans_height(st, ui.p.shared())));
 }
 fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
@@ -323,17 +323,28 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         ui.text(&p.maker, h, 12.0, 400, c.faint);
     }
     for w in &p.windows {
-        let mut l = q.cut_top(LIMIT);
+        let mut l = q.cut_top(row_height(w, ui.p.shared()));
         // Past its reset: a dash and a bare track until it is read again.
         let known = (!w.expired(now)).then_some(w.used / 100.0);
         let v = known.unwrap_or(0.0);
         let shown = known.map_or(0.0, |v| st.cfg.ai.shown(v));
+        if detailed_row(w) {
+            let mut title = l.cut_top(name_height(w, ui.p.shared()));
+            let percent_rect = title.cut_right(42.0);
+            let name = window_name(w);
+            ui.para(&name, title, 13.0, c.dim);
+            ui.right(&known.map_or_else(|| "—".into(), |_| percent(shown)), percent_rect, 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
+            let when = reset_caption(w.resets_at, now);
+            ui.text(&when, l.cut_top(18.0), 12.0, 400, c.faint);
+            ui.spot(title, &name, 0.0, Act::None).tip = Some(format!("{name} · {when}"));
+        } else {
         let mut t = l.cut_top(20.0);
         ui.right(&known.map_or_else(|| "—".into(), |_| percent(shown)), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
         let when = reset_caption(w.resets_at, now);
         let long = ui.p.measure(&when, 12.0, 400) + 6.0;
         ui.right(&when, t.cut_right(long), 12.0, 400, c.faint);
         ui.text(&window_name(w), t, 13.0, 400, c.dim);
+        }
         let bar = rect(l.x, l.y + 5.0, l.w, 7.0);
         ui.p.fill(bar, 3.5, load_track(&c, v));
         if shown > 0.0 {
@@ -493,7 +504,7 @@ pub fn body(ui: &mut Ui, w: &What) {
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {
-            let r = a.cut_top(plan_height(p, utc(st)));
+            let r = a.cut_top(plan_height(p, utc(st), ui.p.shared()));
             plan(ui, rect(r.x, r.y, r.w, r.h - 10.0), p);
         }
         return;
@@ -531,3 +542,18 @@ mod reset_caption_tests {
         assert_ne!(reset_caption(200, 100), reset_caption(100, 100));
     }
 }
+
+fn detailed_row(w: &Window) -> bool {
+    w.label.chars().count() > 22
+}
+
+// The AI panel is 404px wide, with panel and card insets and a percentage column.
+fn name_height(w: &Window, sh: &smooth_compose::painter::Shared) -> f32 {
+    let width = 404.0 - 2.0 * PAD - 30.0 - 42.0;
+    sh.measure(&window_name(w), 13.0, 400, Some(width)).1.ceil() + 2.0
+}
+
+fn row_height(w: &Window, sh: &smooth_compose::painter::Shared) -> f32 {
+    if detailed_row(w) { name_height(w, sh) + 18.0 + 12.0 } else { LIMIT }
+}
+

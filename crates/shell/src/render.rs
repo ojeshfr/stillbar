@@ -138,6 +138,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.update.stage = Stage::Failed("GitHub does not answer".into());
             What::Settings(Page::About)
         }
+        "long-quota-label" => {
+            st.accounts[0].windows[0].used = 94.0;
+            st.accounts[0].windows[0].label = "Synthetic provider model with a very long descriptive session limit name for an extended enterprise workspace and additional model family limits".into();
+            st.accounts[0].windows[0].resets_at = 0;
+            st.accounts[0].windows[1].resets_at = os::util::now() - 1;
+            What::Widget(Island::Ai)
+        }
         "unknown-reset" => {
             for p in &mut st.accounts {
                 for w in &mut p.windows { w.resets_at = 0; }
