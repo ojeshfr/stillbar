@@ -315,7 +315,7 @@ pub fn t3(json: &str) -> Option<Plan> {
             let label = w.get("label").and_then(Value::as_str).unwrap_or_default();
             Some(Window {
                 label: if ["", "Session", "Weekly", "Monthly", "Overall"].contains(&label) { String::new() } else { label.into() },
-                used: num(w, &["usedPercent"])? as f32,
+                used: num(w, &["usedPercent"]).filter(|v| (0.0..=100.0).contains(v))? as f32,
                 resets_at: w.get("resetsAt").and_then(moment).unwrap_or(0),
                 length: length(num(w, &["windowDurationMins"])),
             })
@@ -514,6 +514,14 @@ mod tests {
             let p = codex(&format!("{old}\n{new}"), 100).unwrap();
             assert_eq!(p.windows[0].used, 42.0);
         }
+    }
+
+    #[test]
+    fn t3_skips_invalid_percentages() {
+        let data = r#"{"driver":"cursor","usageLimits":{"windows":[{"usedPercent":101},{"usedPercent":"NaN"},{"usedPercent":42}]}}"#;
+        let plan = t3(data).unwrap();
+        assert_eq!(plan.windows.len(), 1);
+        assert_eq!(plan.windows[0].used, 42.0);
     }
 
     const AGY: &str =r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.7431396245956421,"reset_time":"2027-01-01T06:43:34Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.8603018522262573,"reset_time":"2026-12-25T21:22:00Z"}]}]}},"usage":{"total_tokens":0}}"#;
