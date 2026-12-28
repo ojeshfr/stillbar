@@ -115,8 +115,15 @@ impl Plan {
         let found = match which {
             Number::Fullest => from.filter(|w| !w.expired(now)).max_by(|a, b| a.used.total_cmp(&b.used)),
             // The same spans the panel calls a session and a week. Of no known length is neither.
-            Number::Session => from.filter(|w| w.length > 0 && w.length < 2 * DAY).min_by_key(|w| (w.length, w.expired(now))),
-            Number::Week => from.filter(|w| (2 * DAY..11 * DAY).contains(&w.length)).min_by_key(|w| ((w.length - 7 * DAY).abs(), w.expired(now))),
+            // For equally preferred, equally fresh windows, show the most constrained one.
+            Number::Session => from.filter(|w| w.length > 0 && w.length < 2 * DAY).min_by(|a, b| {
+                (a.length, a.expired(now)).cmp(&(b.length, b.expired(now))).then_with(|| b.used.total_cmp(&a.used))
+            }),
+            Number::Week => from.filter(|w| (2 * DAY..11 * DAY).contains(&w.length)).min_by(|a, b| {
+                ((a.length - 7 * DAY).abs(), a.expired(now))
+                    .cmp(&((b.length - 7 * DAY).abs(), b.expired(now)))
+                    .then_with(|| b.used.total_cmp(&a.used))
+            }),
         };
         found.filter(|w| !w.expired(now)).cloned()
     }
@@ -610,6 +617,38 @@ mod tests {
         assert_eq!(p.main(Number::Week, 1000), Some(week.clone()));
         assert_eq!(p.main(Number::Fullest, 1000), Some(week));
     }
+    #[test]
+    fn equally_preferred_model_windows_show_the_most_used() {
+        // Antigravity may expose separate Gemini and Claude quotas in the same period.
+        let json = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+            {"name":"Gemini Models","buckets":[
+                {"window":"5h","remaining_fraction":0.8,"reset_time":"2030-01-01T00:00:00Z"},
+                {"window":"weekly","remaining_fraction":0.7,"reset_time":"2030-01-02T00:00:00Z"}]},
+            {"name":"Claude Models","buckets":[
+                {"window":"5h","remaining_fraction":0.05,"reset_time":"2030-01-01T00:00:00Z"},
+                {"window":"weekly","remaining_fraction":0.1,"reset_time":"2030-01-02T00:00:00Z"}]}
+        ]}}}"#;
+        let mut p = antigravity(json, 100).unwrap();
+        for _ in 0..2 {
+            assert_eq!(p.main(Number::Session, 100).unwrap().used, 95.0);
+            assert_eq!(p.main(Number::Week, 100).unwrap().used, 90.0);
+            assert_eq!(p.main(Number::Fullest, 100).unwrap().used, 95.0);
+            p.windows.reverse();
+        }
+        // An exhausted but expired window cannot hide an active one.
+        let mut p = plan(&[
+            Window { label: "A".into(), ..win(100.0, 500, 5 * 3600) },
+            Window { label: "B".into(), ..win(80.0, 900, 5 * 3600) },
+            Window { label: "C".into(), ..win(30.0, 900, 5 * 3600) },
+        ]);
+        assert_eq!(p.main(Number::Session, 500).unwrap().used, 80.0);
+        // Explicit whole-plan numbers still take precedence, and period length still wins.
+        p.windows.push(win(15.0, 900, 5 * 3600));
+        assert_eq!(p.main(Number::Session, 500).unwrap().used, 15.0);
+        let p = plan(&[win(20.0, 900, 3600), win(99.0, 900, 5 * 3600)]);
+        assert_eq!(p.main(Number::Session, 500).unwrap().used, 20.0);
+    }
+
     #[test]
     fn of_two_alike_the_one_still_known_speaks() {
         let model = |label: &str, resets_at| Window { label: label.into(), ..win(40.0, resets_at, 5 * 3600) };
