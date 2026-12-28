@@ -237,7 +237,7 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     let limits = v.get("rate_limits")?;
     let win = |k: &str, length: i64| {
         let w = limits.get(k)?;
-        Some(Window { label: String::new(), used: num(w, &["used_percentage"])? as f32, resets_at: secs(num(w, &["resets_at"])?), length })
+        Some(Window { label: String::new(), used: num(w, &["used_percentage"])? as f32, resets_at: num(w, &["resets_at"]).map(secs).unwrap_or(0), length })
     };
     let windows: Vec<_> = [win("five_hour", 5 * 3600), win("seven_day", 7 * DAY)].into_iter().flatten().collect();
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
@@ -497,6 +497,13 @@ mod tests {
         assert_eq!(codex(&format!("{older}\n{newer}"), 500).unwrap().windows[0].resets_at, 150);
         let sibling = r#"{"timestamp":0,"rate_limits":{"primary":{"used_percent":95,"resets_in_seconds":30},"secondary":{"used_percent":50,"resets_at":900}}}"#;
         assert_eq!(codex(sibling, 500).unwrap().windows[0].resets_at, 900);
+    }
+
+    #[test]
+    fn claude_keeps_usage_without_a_reset_time() {
+        let p = claude(r#"{"rate_limits":{"five_hour":{"used_percentage":42},"seven_day":{"used_percentage":17,"resets_at":2000}}}"#, 100).unwrap();
+        assert_eq!(p.windows, [win(42.0, 0, 18000), win(17.0, 2000, 7 * DAY)]);
+        assert!(claude(r#"{"rate_limits":{"five_hour":{}}}"#, 100).is_none());
     }
 
     const AGY: &str =r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.7431396245956421,"reset_time":"2027-01-01T06:43:34Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.8603018522262573,"reset_time":"2026-12-25T21:22:00Z"}]}]}},"usage":{"total_tokens":0}}"#;
