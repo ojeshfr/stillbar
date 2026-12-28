@@ -257,7 +257,7 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
                 if !delta.is_finite() || delta < 0.0 { return None; }
                 at.checked_add(secs(delta)).filter(|t| *t > 0)
             })) else { continue };
-            let Some(used) = num(w, &["used_percent", "usedPercent"]) else { continue };
+            let Some(used) = num(w, &["used_percent", "usedPercent"]).filter(|v| (0.0..=100.0).contains(v)) else { continue };
             windows.push(Window { label: String::new(), used: used as f32, resets_at, length: long });
         }
         (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, spare: 0 })
@@ -504,6 +504,16 @@ mod tests {
         let p = claude(r#"{"rate_limits":{"five_hour":{"used_percentage":42},"seven_day":{"used_percentage":17,"resets_at":2000}}}"#, 100).unwrap();
         assert_eq!(p.windows, [win(42.0, 0, 18000), win(17.0, 2000, 7 * DAY)]);
         assert!(claude(r#"{"rate_limits":{"five_hour":{}}}"#, 100).is_none());
+    }
+
+    #[test]
+    fn codex_rejects_impossible_usage_and_recovers_older_record() {
+        let old = r#"{"rate_limits":{"primary":{"used_percent":42,"resets_at":1000}}}"#;
+        for bad in ["101", "-1", "\"NaN\""] {
+            let new = format!(r#"{{"rate_limits":{{"primary":{{"used_percent":{bad},"resets_at":2000}}}}}}"#);
+            let p = codex(&format!("{old}\n{new}"), 100).unwrap();
+            assert_eq!(p.windows[0].used, 42.0);
+        }
     }
 
     const AGY: &str =r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.7431396245956421,"reset_time":"2027-01-01T06:43:34Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.8603018522262573,"reset_time":"2026-12-25T21:22:00Z"}]}]}},"usage":{"total_tokens":0}}"#;
