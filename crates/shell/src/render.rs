@@ -138,6 +138,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.update.stage = Stage::Failed("GitHub does not answer".into());
             What::Settings(Page::About)
         }
+        "unknown-reset" => {
+            for p in &mut st.accounts {
+                for w in &mut p.windows { w.resets_at = 0; }
+            }
+            What::Widget(Island::Ai)
+        }
         "about" => {
             st.update = new_version(true);
             What::Settings(Page::About)

@@ -330,12 +330,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         let shown = known.map_or(0.0, |v| st.cfg.ai.shown(v));
         let mut t = l.cut_top(20.0);
         ui.right(&known.map_or_else(|| "—".into(), |_| percent(shown)), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
-        let left = w.resets_at - now;
-        let when = match left {
-            _ if w.resets_at == 0 => String::new(),
-            1.. => format!("{} {}", tr("resets in"), span(left)),
-            _ => tr("reset passed, no new data").into(),
-        };
+        let when = reset_caption(w.resets_at, now);
         let long = ui.p.measure(&when, 12.0, 400) + 6.0;
         ui.right(&when, t.cut_right(long), 12.0, 400, c.faint);
         ui.text(&window_name(w), t, 13.0, 400, c.dim);
@@ -517,5 +512,22 @@ pub fn body(ui: &mut Ui, w: &What) {
             let name = smooth_platform::util::file_stem(p);
             ui.spot(r, &name, 9.0, Act::Wallpaper(p.clone()));
         }
+    }
+}
+
+fn reset_caption(reset: i64, now: i64) -> String {
+    if reset == 0 { return tr("Reset time unknown").into(); }
+    if reset > now { return format!("{} {}", tr("resets in"), span(reset - now)); }
+    tr("reset passed, no new data").into()
+}
+
+#[cfg(test)]
+mod reset_caption_tests {
+    use super::reset_caption;
+    #[test]
+    fn unknown_reset_has_caption_without_changing_known_or_expired() {
+        assert!(!reset_caption(0, 100).is_empty());
+        assert_ne!(reset_caption(0, 100), reset_caption(100, 100));
+        assert_ne!(reset_caption(200, 100), reset_caption(100, 100));
     }
 }
