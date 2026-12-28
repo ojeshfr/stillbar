@@ -290,7 +290,7 @@ pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
             let w = Window { label: format!("{group} · {period}"), used, resets_at, length };
             // Said twice: the fuller one, so that nothing looks freer than it is.
             match windows.iter_mut().find(|o| o.label == w.label && o.length == length) {
-                Some(o) if w.used > o.used => *o = w,
+                Some(o) if w.used > o.used || (w.used == o.used && o.resets_at == 0 && w.resets_at > 0) => *o = w,
                 Some(_) => {}
                 None => windows.push(w),
             }
@@ -522,6 +522,12 @@ mod tests {
         let plan = t3(data).unwrap();
         assert_eq!(plan.windows.len(), 1);
         assert_eq!(plan.windows[0].used, 42.0);
+    }
+
+    #[test]
+    fn antigravity_equal_usage_keeps_known_reset() {
+        let input = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini","buckets":[{"window":"5h","remaining_fraction":0.5},{"window":"5h","remaining_fraction":0.5,"reset_time":"1970-01-02T00:00:00Z"}]}]}}}"#;
+        assert_eq!(antigravity(input, 0).unwrap().windows[0].resets_at, DAY);
     }
 
     const AGY: &str =r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.7431396245956421,"reset_time":"2027-01-01T06:43:34Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.8603018522262573,"reset_time":"2026-12-25T21:22:00Z"}]}]}},"usage":{"total_tokens":0}}"#;
