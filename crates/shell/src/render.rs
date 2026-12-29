@@ -138,6 +138,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.update.stage = Stage::Failed("GitHub does not answer".into());
             What::Settings(Page::About)
         }
+        "about-update-no-release" | "update-no-release" => {
+            st.update = new_version(true);
+            let checked = Date::new(2026, 12, 29).at(9 * 60);
+            let _ = st.update.begin_check(true);
+            let _ = st.update.finish_answer(crate::update::Answer::Nothing, checked);
+            let _ = st.update.begin_check(false);
+            let _ = st.update.finish_answer(crate::update::Answer::Silence, checked + 1);
+            if name.starts_with("about") { What::Settings(Page::About) } else { What::Update }
+        }
         "long-quota-label" => {
             st.accounts[0].windows[0].used = 94.0;
             st.accounts[0].windows[0].label = "Synthetic provider model with a very long descriptive session limit name for an extended enterprise workspace and additional model family limits".into();
@@ -681,6 +690,72 @@ mod tests {
                 assert!(!rows[3].detail.contains('%'));
                 assert!(rows[3].detail.contains(tr("Reset time (local)")));
                 assert!(rows.windows(2).all(|r| r[0].r.bottom() <= r[1].r.y + 0.01));
+            }
+        }
+    }
+
+    #[test]
+    fn rendered_unverified_release_shows_retry_not_false_current() {
+        unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
+            let _queue =
+                CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap();
+            let gfx = Gfx::new().unwrap();
+            let mut st = demo(true, None, None);
+            let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+            let pop = |st: &State| {
+                let mut out = Out::default();
+                let view = What::Update;
+                let (w, h) = views::size(st, &gfx.shared, ctx, &view);
+                let _ = gfx.offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, |p| {
+                    let mut ui = Ui::new(p, st, ctx);
+                    views::draw(&mut ui, &view);
+                    out = ui.out;
+                }).unwrap();
+                out
+            };
+            let about = |st: &State| {
+                let mut out = Out::default();
+                let what = What::Settings(Page::About);
+                let (w, h) = views::size(st, &gfx.shared, ctx, &what);
+                let _ = gfx.offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, |p| {
+                    let mut ui = Ui::new(p, st, ctx);
+                    views::draw(&mut ui, &what);
+                    out = ui.out;
+                }).unwrap();
+                let (area, total) = out.body.unwrap();
+                let _ = gfx.offscreen(area.w.ceil() as u32, total.ceil() as u32, 1.0, |p| {
+                    let mut ui = Ui::new(p, st, ctx);
+                    views::body(&mut ui, &what);
+                    out = ui.out;
+                }).unwrap();
+                out
+            };
+            // A previously seen newer release becomes absent or unverifiable; no install action.
+            st.update = new_version(true);
+            let actual = pop(&st);
+            assert!(actual.spots.iter().any(|s| matches!(s.act, Act::Update)));
+            let checked = Date::new(2026, 12, 29).at(9 * 60);
+            assert!(st.update.begin_check(true));
+            assert_eq!(st.update.finish_answer(crate::update::Answer::Nothing, checked), Some((true, false)));
+            assert!(st.update.begin_check(false));
+            assert_eq!(st.update.finish_answer(crate::update::Answer::Silence, checked + 1), Some((false, true)));
+            assert!(st.update.newer().is_none());
+            let failed = pop(&st);
+            assert!(!failed.spots.iter().any(|s| matches!(s.act, Act::Update)));
+            assert!(failed.spots.iter().any(|s| matches!(s.act, Act::LookForUpdate)), "Unverified release must present a check again, not just Close");
+            let failed_about = about(&st);
+            let check = failed_about.spots.iter().find(|s| matches!(s.act, Act::LookForUpdate)).unwrap();
+            assert!(check.detail.contains(tr("No verified release is available")), "{}", check.detail);
+            assert!(!check.detail.contains(tr("This is the newest version")));
+            // A successfully parsed equal or older release may confirm current status.
+            for version in [Version::own(), Version::default()] {
+                st.update = new_version(false);
+                st.update.release.as_mut().unwrap().version = version;
+                let info = about(&st);
+                let check = info.spots.iter().find(|s| matches!(s.act, Act::LookForUpdate)).unwrap();
+                assert!(check.detail.contains(tr("This is the newest version")), "{}", check.detail);
+                assert!(!pop(&st).spots.iter().any(|s| matches!(s.act, Act::Update)));
             }
         }
     }

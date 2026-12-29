@@ -313,9 +313,31 @@ impl Update {
         self.checking = false;
         !self.busy()
     }
+    /// Apply the response to the same request state used by the app. Returns
+    /// whether the user asked and whether a silent response should be retried.
+    pub fn finish_answer(&mut self, answer: crate::update::Answer, now: i64) -> Option<(bool, bool)> {
+        use crate::update::Answer;
+        if !self.finish_check() {
+            return None;
+        }
+        let asked = self.stage == Stage::Looking;
+        let silent = matches!(&answer, Answer::Silence);
+        match answer {
+            Answer::Newest(r) => {
+                self.stage = Stage::Rest;
+                (self.release, self.looked) = (Some(r), Some(now));
+            }
+            Answer::Nothing => self.no_release(now),
+            Answer::Silence if asked => self.stage = Stage::Failed(smooth_core::i18n::tr("GitHub does not answer").into()),
+            // A silent background check cannot change what the last response established.
+            Answer::Silence => {}
+        }
+        Some((asked, silent))
+    }
     pub fn no_release(&mut self, now: i64) {
         self.release = None;
         self.looked = Some(now);
+        self.stage = Stage::Failed(smooth_core::i18n::tr("No verified release is available").into());
     }
 }
 
@@ -685,6 +707,45 @@ mod update_state_tests {
         u.no_release(123);
         assert!(u.newer().is_none());
         assert_eq!(u.looked, Some(123));
+        assert_eq!(u.stage, Stage::Failed(smooth_core::i18n::tr("No verified release is available").into()));
+    }
+
+    #[test]
+    fn unverified_release_survives_silent_background_check_and_recovers() {
+        use crate::update::Answer;
+        let unavailable = Stage::Failed(smooth_core::i18n::tr("No verified release is available").into());
+        let offline = Stage::Failed(smooth_core::i18n::tr("GitHub does not answer").into());
+        let release = |version| Release { version, notes: vec![], url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
+        let mut u = Update::default();
+        assert!(u.begin_check(true));
+        assert_eq!(u.finish_answer(Answer::Newest(release(Version(u32::MAX, 0, 0))), 100), Some((true, false)));
+        assert!(u.newer().is_some());
+        assert!(u.begin_check(false));
+        assert_eq!(u.finish_answer(Answer::Nothing, 123), Some((false, false)));
+        assert_eq!(u.stage, unavailable);
+        assert!(u.newer().is_none());
+        assert_eq!(u.looked, Some(123));
+        assert!(u.begin_check(false));
+        assert_eq!(u.finish_answer(Answer::Silence, 124), Some((false, true)));
+        assert_eq!(u.stage, unavailable, "a background silence cannot establish that the installed version is newest");
+        assert_eq!(u.looked, Some(123));
+        assert!(u.release.is_none());
+        assert!(u.begin_check(true));
+        assert_eq!(u.finish_answer(Answer::Silence, 125), Some((true, true)));
+        assert_eq!(u.stage, offline);
+        assert_eq!(u.looked, Some(123));
+        for version in [Version::default(), Version::own(), Version(u32::MAX, 0, 0)] {
+            assert!(u.begin_check(true));
+            assert_eq!(u.finish_answer(Answer::Newest(release(version)), 130), Some((true, false)));
+            assert_eq!(u.stage, Stage::Rest);
+            assert_eq!(u.looked, Some(130));
+            assert_eq!(u.newer().is_some(), version > Version::own());
+            assert!(u.begin_check(false));
+            assert_eq!(u.finish_answer(Answer::Silence, 131), Some((false, true)));
+            assert_eq!(u.stage, Stage::Rest);
+            assert_eq!(u.looked, Some(130));
+            assert_eq!(u.release.as_ref().unwrap().version, version);
+        }
     }
 
     #[test]

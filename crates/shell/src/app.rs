@@ -1712,21 +1712,9 @@ impl App {
         }
     }
     fn newest(&mut self, a: Answer) {
-        let u = &mut self.st.update;
-        if !u.finish_check() {
-            return;
-        }
-        let asked = u.stage == Stage::Looking;
-        u.stage = Stage::Rest;
-        match a {
-            Answer::Newest(r) => (u.release, u.looked) = (Some(r), Some(util::local_now())),
-            Answer::Nothing => u.no_release(util::local_now()),
-            Answer::Silence => {
-                if asked {
-                    u.stage = Stage::Failed(tr("GitHub does not answer").into());
-                }
-                self.later(Tick::Update, 30 * 60_000);
-            }
+        let Some((asked, silent)) = self.st.update.finish_answer(a, util::local_now()) else { return };
+        if silent {
+            self.later(Tick::Update, 30 * 60_000);
         }
         self.dirty |= topic::UPDATE;
         // Told once for each version, and not while somebody wants quiet. A later look tells it then.

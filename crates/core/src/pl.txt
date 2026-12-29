@@ -490,3 +490,4 @@ They wait in the pill for a moment, to be dragged where you need them = Czekają
 Reset time unknown = Nieznany czas resetu
 Reset time (local) = Czas resetu (lokalny)
 Local reset time unavailable = Lokalny czas resetu niedostępny
+No verified release is available = Brak zweryfikowanego wydania
