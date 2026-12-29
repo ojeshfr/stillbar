@@ -132,6 +132,8 @@ pub struct Run {
 }
 
 pub struct App {
+    limits_next: u64,
+    limits_inbox: LimitsInbox,
     pub gfx: Rc<Gfx>,
     pub st: State,
     pub motion: Motion,
@@ -239,6 +241,8 @@ impl App {
             loader: Loader::new(&link),
         };
         let mut a = App {
+            limits_next: 0,
+            limits_inbox: LimitsInbox::default(),
             gfx,
             st,
             motion: Motion::default(),
@@ -597,7 +601,8 @@ impl App {
                 }
             }
             Tick::Limits => {
-                jobs::limits(&self.link, &self.st.cfg.ai);
+                self.limits_next += 1;
+                jobs::limits(&self.link, &self.st.cfg.ai, self.limits_next);
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
@@ -954,11 +959,11 @@ impl App {
                 st.github = v;
                 self.dirty |= topic::GITHUB;
             }
-            Msg::Limits(accounts, found) => {
-                if st.accounts != accounts || st.found != found {
-                    (st.accounts, st.found) = (accounts, found);
-                    self.dirty |= topic::LIMITS;
+            Msg::Limits(sequence, config, accounts, found) => {
+                if !self.limits_inbox.apply(sequence, &config, &st.cfg.ai, &mut st.accounts, &mut st.found, accounts, found) {
+                    return;
                 }
+                self.dirty |= topic::LIMITS;
                 self.limits();
             }
             Msg::Release(a) => self.newest(a),
@@ -1888,4 +1893,42 @@ pub fn start(run: Run) -> Result<()> {
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
     App::new(run)?.main_loop();
     Ok(())
+}
+
+#[derive(Default)]
+struct LimitsInbox {
+    applied: u64,
+}
+impl LimitsInbox {
+    fn apply(&mut self, sequence: u64, config: &smooth_core::config::Ai, current: &smooth_core::config::Ai,
+        displayed: &mut Vec<smooth_core::usage::Plan>, found: &mut jobs::Found,
+        accounts: Vec<smooth_core::usage::Plan>, result: jobs::Found) -> bool {
+        if sequence <= self.applied || config != current { return false; }
+        self.applied = sequence;
+        (*displayed, *found) = (accounts, result);
+        true
+    }
+}
+
+#[cfg(test)]
+mod limits_inbox_tests {
+    use super::*;
+    #[test]
+    fn reordered_and_slow_results_respect_applied_sequence_and_settings() {
+        let cfg = smooth_core::config::Ai::default();
+        let mut changed = cfg.clone();
+        changed.codex = !changed.codex;
+        let mut inbox = LimitsInbox::default();
+        let mut accounts = vec![];
+        let mut found = jobs::Found::default();
+        let result = |n: usize| jobs::Found { t3: Some(n), ..Default::default() };
+        assert!(inbox.apply(2, &cfg, &cfg, &mut accounts, &mut found, vec![], result(42)));
+        assert!(!inbox.apply(1, &cfg, &cfg, &mut accounts, &mut found, vec![], result(95)));
+        assert_eq!(found.t3, Some(42));
+        // A newer request may still be running. A completed result can be applied.
+        assert!(inbox.apply(3, &cfg, &cfg, &mut accounts, &mut found, vec![], result(43)));
+        assert!(!inbox.apply(4, &cfg, &changed, &mut accounts, &mut found, vec![], result(99)));
+        assert!(inbox.apply(5, &changed, &changed, &mut accounts, &mut found, vec![], result(7)));
+        assert_eq!(found.t3, Some(7));
+    }
 }

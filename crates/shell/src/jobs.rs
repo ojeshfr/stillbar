@@ -51,7 +51,7 @@ pub enum Msg {
     Towns(Vec<Town>),
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
-    Limits(Vec<Plan>, Found),
+    Limits(u64, smooth_core::config::Ai, Vec<Plan>, Found),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),
@@ -364,7 +364,7 @@ pub fn agents(link: &Link) {
     });
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name.
-pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
+pub fn limits(link: &Link, cfg: &smooth_core::config::Ai, sequence: u64) {
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits", move || {
         let f = claude_file();
@@ -402,7 +402,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             "codex" => 1,
             _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
-        link.send(Msg::Limits(all, found));
+        link.send(Msg::Limits(sequence, cfg, all, found));
     });
 }
 /// A page, asked for at most every five minutes.
