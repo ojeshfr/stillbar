@@ -326,6 +326,7 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
             UIA_ControlTypePropertyId => VARIANT::from(
                 match n.role {
                     None => UIA_GroupControlTypeId,
+                    Some(Role::Text) => UIA_TextControlTypeId,
                     Some(Role::Button) => UIA_ButtonControlTypeId,
                     Some(Role::Toggle(_)) => UIA_CheckBoxControlTypeId,
                     Some(Role::Radio(_)) => UIA_RadioButtonControlTypeId,
@@ -460,6 +461,34 @@ impl IValueProvider_Impl for Item_Impl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn quota_text_is_focusable_to_read_but_has_no_invoke_pattern() {
+        use windows::Win32::System::Variant::{VariantClear, VariantToBoolean, VariantToInt32, VariantToStringAlloc};
+        let win = -123;
+        let id = encode(Slot::Pop, Place::Body(0));
+        let name = "Synthetic account, Session, What is left: 42%, Reset time (local): 2027-01-01 5:20:37".to_string();
+        SNAPS.with_borrow_mut(|s| {
+            s.insert(win, Rc::new(Snap { nodes: vec![Node {
+                id, parent: 0, name: name.clone(), role: Some(Role::Text),
+                r: smooth_core::rect(0.0, 0.0, 100.0, 50.0),
+                value: 0.0, text: None, secret: false, hidden: false,
+            }], focus: id }));
+        });
+        let provider: IRawElementProviderSimple = Item { win, id }.into();
+        unsafe {
+            let mut kind = provider.GetPropertyValue(UIA_ControlTypePropertyId).unwrap();
+            assert_eq!(VariantToInt32(&kind).unwrap(), UIA_TextControlTypeId.0);
+            VariantClear(&mut kind).unwrap();
+            let mut focusable = provider.GetPropertyValue(UIA_IsKeyboardFocusablePropertyId).unwrap();
+            assert!(VariantToBoolean(&focusable).unwrap().as_bool());
+            VariantClear(&mut focusable).unwrap();
+            let mut got_name = provider.GetPropertyValue(UIA_NamePropertyId).unwrap();
+            assert_eq!(smooth_platform::util::take(VariantToStringAlloc(&got_name).unwrap()), name);
+            VariantClear(&mut got_name).unwrap();
+            assert!(provider.GetPatternProvider(UIA_InvokePatternId).is_err());
+        }
+        SNAPS.with_borrow_mut(|s| s.remove(&win));
+    }
     #[test]
     fn numbers_lead_back_to_places() {
         let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));

@@ -90,6 +90,7 @@ pub mod g {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
+    Text,
     Button,
     Toggle(bool),
     Radio(bool),

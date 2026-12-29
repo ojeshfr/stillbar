@@ -638,6 +638,53 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rendered_quota_rows_expose_read_only_detail_for_all_windows() {
+        unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
+            let _queue =
+                CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap();
+            let gfx = Gfx::new().unwrap();
+            let mut st = demo(true, None, None);
+            let now = os::util::now();
+            // Ordinary, long, unknown, and expired reset paths share the actual body renderer.
+            st.accounts.truncate(1);
+            st.accounts[0].name = "Synthetic Workspace".into();
+            st.accounts[0].maker = "Provider".into();
+            st.accounts[0].windows = vec![
+                Window { label: "Session".into(), used: 58.0, resets_at: now + 7200, length: 18000 },
+                Window { label: "Long labelled weekly model quota for testing a full name".into(), used: 80.0, resets_at: now + 4 * 86400, length: 7 * 86400 },
+                Window { label: "Unknown".into(), used: 19.0, resets_at: 0, length: 0 },
+                Window { label: "Expired".into(), used: 95.0, resets_at: now - 5, length: 18000 },
+            ];
+            let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+            for (count, usage1, usage2, usage3) in [
+                (smooth_core::config::Count::Left, "42%", "20%", "81%"),
+                (smooth_core::config::Count::Used, "58%", "80%", "19%"),
+            ] {
+                st.cfg.ai.count = count;
+                let mut out = Out::default();
+                let _ = gfx.offscreen(368, 620, 1.0, |p| {
+                    let mut ui = Ui::new(p, &st, ctx);
+                    views::body(&mut ui, &What::Widget(Island::Ai));
+                    out = ui.out;
+                }).unwrap();
+                let rows = out.spots.iter().filter(|s| s.role == Role::Text).collect::<Vec<_>>();
+                assert_eq!(rows.len(), 4);
+                assert!(rows.iter().all(|s| matches!(s.act, Act::None) && s.glow.is_none() && s.tip.is_some()));
+                assert!(rows.iter().all(|s| s.label.contains("Provider") && s.label.contains("Synthetic Workspace")));
+                assert!(rows[0].detail.contains(usage1) && rows[0].detail.contains(tr("Reset time (local)")));
+                assert!(rows[1].label.ends_with("full name") && rows[1].detail.contains(usage2));
+                assert!(rows[2].detail.contains(usage3) && rows[2].detail.contains(tr("Reset time unknown")));
+                assert!(!rows[2].detail.contains(tr("Reset time (local)")));
+                assert!(rows[3].detail.contains(tr("not known")) && rows[3].detail.contains(tr("reset passed, no new data")));
+                assert!(!rows[3].detail.contains('%'));
+                assert!(rows[3].detail.contains(tr("Reset time (local)")));
+                assert!(rows.windows(2).all(|r| r[0].r.bottom() <= r[1].r.y + 0.01));
+            }
+        }
+    }
+
     /// Nothing outside the rounded shape, no white matte on its edge, and glass that can be seen through.
     #[test]
     fn the_edge_of_the_glass_is_clean() {

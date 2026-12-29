@@ -3,7 +3,7 @@ use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Count, Island, Seat};
-use smooth_core::date::{span, Date, DAY};
+use smooth_core::date::{clock, minutes, span, Date, DAY};
 use smooth_core::i18n::{capital, plural, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
@@ -323,29 +323,40 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         ui.text(&p.maker, h, 12.0, 400, c.faint);
     }
     for w in &p.windows {
-        let mut l = q.cut_top(row_height(w, ui.p.shared()));
+        let row = q.cut_top(row_height(w, ui.p.shared()));
+        let mut l = row;
         // Past its reset: a dash and a bare track until it is read again.
         let known = (!w.expired(now)).then_some(w.used / 100.0);
         let v = known.unwrap_or(0.0);
         let shown = known.map_or(0.0, |v| st.cfg.ai.shown(v));
+        let name = window_name(w);
+        let when = reset_caption(w.resets_at, now);
+        let reset = local_reset(w.resets_at, st.h24(), smooth_platform::util::try_to_local);
         if detailed_row(w) {
             let mut title = l.cut_top(name_height(w, ui.p.shared()));
             let percent_rect = title.cut_right(42.0);
-            let name = window_name(w);
             ui.para(&name, title, 13.0, c.dim);
-            ui.right(&known.map_or_else(|| "—".into(), |_| percent(shown)), percent_rect, 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
-            let when = reset_caption(w.resets_at, now);
+            ui.right(&known.map_or_else(|| "\u{2014}".into(), |_| percent(shown)), percent_rect, 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
             ui.text(&when, l.cut_top(18.0), 12.0, 400, c.faint);
-            ui.spot(title, &name, 0.0, Act::None).tip = Some(format!("{name} · {when}"));
         } else {
-        let mut t = l.cut_top(20.0);
-        ui.right(&known.map_or_else(|| "—".into(), |_| percent(shown)), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
-        let when = reset_caption(w.resets_at, now);
-        let long = ui.p.measure(&when, 12.0, 400) + 6.0;
-        ui.right(&when, t.cut_right(long), 12.0, 400, c.faint);
-        ui.text(&window_name(w), t, 13.0, 400, c.dim);
+            let mut t = l.cut_top(20.0);
+            ui.right(&known.map_or_else(|| "\u{2014}".into(), |_| percent(shown)), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
+            let long = ui.p.measure(&when, 12.0, 400) + 6.0;
+            ui.right(&when, t.cut_right(long), 12.0, 400, c.faint);
+            ui.text(&name, t, 13.0, 400, c.dim);
         }
-        let bar = rect(l.x, l.y + 5.0, l.w, 7.0);
+        if let Some(reset) = &reset {
+            ui.text(reset, l.cut_top(RESET_LINE), 11.5, 400, c.faint);
+        }
+        let label = if p.name == p.maker { format!("{} \u{b7} {name}", p.name) } else { format!("{} \u{b7} {} \u{b7} {name}", p.maker, p.name) };
+        let usage = quota_value(st.cfg.ai.count, known.map(|_| shown));
+        let detail = format!("{usage}, {when}{}", reset.as_ref().map_or_else(String::new, |r| format!(", {r}")));
+        let spot = ui.spot(row, &label, 0.0, Act::None);
+        spot.role = Role::Text;
+        spot.glow = None;
+        spot.detail = detail;
+        spot.tip = Some(format!("{usage} \u{b7} {}", reset.as_deref().unwrap_or(&when)));
+        let bar = rect(l.x, l.y + if reset.is_some() { 3.0 } else { 5.0 }, l.w, 7.0);
         ui.p.fill(bar, 3.5, load_track(&c, v));
         if shown > 0.0 {
             ui.p.fill(rect(bar.x, bar.y, (bar.w * shown.min(1.0)).max(7.0), 7.0), 3.5, load_color(&c, v));
@@ -526,6 +537,29 @@ pub fn body(ui: &mut Ui, w: &What) {
     }
 }
 
+const RESET_LINE: f32 = 14.0;
+
+fn quota_value(count: Count, value: Option<f32>) -> String {
+    let mode = match count { Count::Left => tr("What is left"), Count::Used => tr("What is used") };
+    format!("{mode}: {}", value.map_or_else(|| tr("not known").to_string(), percent))
+}
+
+fn local_reset(reset: i64, h24: bool, convert: impl FnOnce(i64) -> Option<i64>) -> Option<String> {
+    if reset <= 0 { return None; }
+    Some(match convert(reset) {
+        Some(local) => {
+            let time = clock(minutes(local), h24);
+            let seconds = local.rem_euclid(60);
+            let time = match time.split_once(' ') {
+                Some((hm, suffix)) => format!("{hm}:{seconds:02} {suffix}"),
+                None => format!("{time}:{seconds:02}"),
+            };
+            format!("{}: {} \u{b7} {time}", tr("Reset time (local)"), Date::of(local).key())
+        }
+        None => tr("Local reset time unavailable").to_string(),
+    })
+}
+
 fn reset_caption(reset: i64, now: i64) -> String {
     if reset == 0 { return tr("Reset time unknown").into(); }
     if reset > now { return format!("{} {}", tr("resets in"), span(reset - now)); }
@@ -534,7 +568,25 @@ fn reset_caption(reset: i64, now: i64) -> String {
 
 #[cfg(test)]
 mod reset_caption_tests {
-    use super::reset_caption;
+    use super::*;
+    #[test]
+    fn quota_local_clock_preserves_unknown_expired_day_crossing_and_clock_format() {
+        // The converter is injected here to test the UTC/local day boundary independently of the host zone.
+        let reset = Date::new(2026, 12, 31).at(23 * 60 + 50) + 37;
+        let plus_0530 = |utc| Some(utc + 5 * 3600 + 30 * 60);
+        let date24 = local_reset(reset, true, plus_0530).unwrap();
+        let date12 = local_reset(reset, false, plus_0530).unwrap();
+        assert!(date24.contains("2027-01-01") && date24.ends_with("5:20:37"), "{date24}");
+        assert!(date12.contains("2027-01-01") && date12.ends_with("5:20:37 AM"), "{date12}");
+        assert_eq!(local_reset(0, true, |_| panic!("unknown reset must not convert")), None);
+        assert_eq!(local_reset(-1, true, |_| panic!("invalid reset must not convert")), None);
+        assert_eq!(local_reset(i64::MAX, true, |_| None).unwrap(), tr("Local reset time unavailable"));
+        assert_eq!(reset_caption(reset, reset), tr("reset passed, no new data"));
+        assert!(quota_value(Count::Left, Some(0.42)).contains("42%"));
+        assert!(quota_value(Count::Used, Some(0.58)).contains("58%"));
+        assert!(!quota_value(Count::Used, None).contains('%'));
+        assert_eq!(smooth_platform::util::try_to_local(i64::MAX), None);
+    }
     #[test]
     fn unknown_reset_has_caption_without_changing_known_or_expired() {
         assert!(!reset_caption(0, 100).is_empty());
@@ -554,6 +606,10 @@ fn name_height(w: &Window, sh: &smooth_compose::painter::Shared) -> f32 {
 }
 
 fn row_height(w: &Window, sh: &smooth_compose::painter::Shared) -> f32 {
-    if detailed_row(w) { name_height(w, sh) + 18.0 + 12.0 } else { LIMIT }
+    if detailed_row(w) {
+        name_height(w, sh) + 18.0 + 12.0 + if w.resets_at > 0 { RESET_LINE } else { 0.0 }
+    } else {
+        LIMIT + if w.resets_at > 0 { 7.0 } else { 0.0 }
+    }
 }
 
