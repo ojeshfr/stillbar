@@ -237,7 +237,7 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     let limits = v.get("rate_limits")?;
     let win = |k: &str, length: i64| {
         let w = limits.get(k)?;
-        Some(Window { label: String::new(), used: num(w, &["used_percentage"])? as f32, resets_at: num(w, &["resets_at"]).map(secs).unwrap_or(0), length })
+        Some(Window { label: String::new(), used: num(w, &["used_percentage"]).filter(|v| (0.0..=100.0).contains(v))? as f32, resets_at: num(w, &["resets_at"]).map(secs).unwrap_or(0), length })
     };
     let windows: Vec<_> = [win("five_hour", 5 * 3600), win("seven_day", 7 * DAY)].into_iter().flatten().collect();
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
@@ -397,6 +397,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn claude_rejects_invalid_percentages_without_losing_valid_siblings() {
+        for bad in ["101", "-1", "\"NaN\"", "\"inf\""] {
+            let json = format!(
+                r#"{{"rate_limits":{{"five_hour":{{"used_percentage":{bad}}},"seven_day":{{"used_percentage":42,"resets_at":2000}}}}}}"#
+            );
+            let p = claude(&json, 100).unwrap();
+            assert_eq!(p.windows, [win(42.0, 2000, 7 * DAY)], "{bad}");
+        }
+        for valid in [0, 100] {
+            let json = format!(
+                r#"{{"rate_limits":{{"five_hour":{{"used_percentage":{valid}}}}}}}"#
+            );
+            assert_eq!(claude(&json, 100).unwrap().windows[0].used, valid as f32);
+        }
+    }
     fn win(used: f32, resets_at: i64, length: i64) -> Window {
         Window { label: String::new(), used, resets_at, length }
     }
