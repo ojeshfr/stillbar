@@ -159,7 +159,7 @@ pub fn merge(all: Vec<Plan>) -> Vec<Plan> {
 }
 
 fn num(v: &Value, keys: &[&str]) -> Option<f64> {
-    keys.iter().find_map(|k| v.get(k)).and_then(|x| x.as_f64().or_else(|| x.as_str()?.parse().ok()))
+    keys.iter().find_map(|k| v.get(k).filter(|x| !x.is_null())).and_then(|x| x.as_f64().or_else(|| x.as_str()?.parse().ok()))
 }
 /// Whole seconds, within reason: what is read may be anything.
 fn secs(n: f64) -> i64 {
@@ -465,6 +465,17 @@ mod tests {
     }
     fn win(used: f32, resets_at: i64, length: i64) -> Window {
         Window { label: String::new(), used, resets_at, length }
+    }
+    #[test]
+    fn codex_null_aliases_do_not_hide_valid_quota() {
+        let input = r#"{"timestamp":100,"rate_limits":{"primary":{"used_percent":null,"usedPercent":95,"resets_at":null,"resetsAt":1000,"window_minutes":300}}}"#;
+        let p = codex(input, 120).expect("valid aliases must produce a plan");
+        assert_eq!(p.main(Number::Session, 120), Some(win(95.0, 1000, 5 * 3600)));
+        assert_eq!(p.main(Number::Session, 1000), None);
+        let canonical = r#"{"rate_limits":{"primary":{"used_percent":10,"usedPercent":99,"resets_at":999,"resetsAt":2000}}}"#;
+        assert_eq!(codex(canonical, 120).unwrap().windows, [win(10.0, 999, 5 * 3600)]);
+        let malformed = r#"{"rate_limits":{"primary":{"used_percent":"bad","usedPercent":95,"resets_at":1000}}}"#;
+        assert!(codex(malformed, 120).is_none());
     }
     #[test]
     fn reads_claude() {
