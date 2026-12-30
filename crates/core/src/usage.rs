@@ -252,11 +252,12 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
         for k in ["primary", "secondary"] {
             let Some(w) = limits.get(k).filter(|w| w.is_object()) else { continue };
             let long = num(w, &["window_minutes"]).map(|m| length(Some(m))).unwrap_or(if k == "primary" { 5 * 3600 } else { 7 * DAY });
-            let Some(resets_at) = num(w, &["resets_at", "resetsAt", "reset_at"]).map(secs).or_else(|| record_time(v.get("timestamp")?).and_then(|at| {
+            let absolute = num(w, &["resets_at", "resetsAt", "reset_at"]).filter(|n| n.is_finite()).map(secs);
+            let Some(resets_at) = absolute.filter(|t| *t > 0).or_else(|| record_time(v.get("timestamp")?).and_then(|at| {
                 let delta = num(w, &["resets_in_seconds"])?;
                 if !delta.is_finite() || delta < 0.0 { return None; }
                 at.checked_add(secs(delta)).filter(|t| *t > 0)
-            })) else { continue };
+            })).or_else(|| absolute.filter(|t| *t == 0)) else { continue };
             let Some(used) = num(w, &["used_percent", "usedPercent"]).filter(|v| (0.0..=100.0).contains(v)) else { continue };
             windows.push(Window { label: String::new(), used: used as f32, resets_at, length: long });
         }
@@ -401,6 +402,15 @@ mod tests {
         assert_eq!(codex(reversed, 100).unwrap().windows, [win(70.0, 2000, 7 * DAY)]);
     }
 
+    #[test]
+    fn codex_zero_absolute_reset_uses_relative_deadline() {
+        let input = r#"{"timestamp":100,"rate_limits":{"primary":{"used_percent":95,"resets_at":0,"resets_in_seconds":50}}}"#;
+        let parsed = codex(input, 120).unwrap();
+        assert_eq!(parsed.main(Number::Session, 149), Some(win(95.0, 150, 5 * 3600)));
+        assert_eq!(parsed.main(Number::Session, 150), None);
+        let unknown = r#"{"rate_limits":{"primary":{"used_percent":95,"resets_at":0}}}"#;
+        assert_eq!(codex(unknown, 120).unwrap().windows[0].resets_at, 0);
+    }
     #[test]
     fn expired_preferred_duration_cannot_hide_active_window() {
         let session = win(30.0, 9000, 5 * 3600);
