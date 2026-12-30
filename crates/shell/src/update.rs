@@ -22,6 +22,23 @@ pub enum Answer {
     Silence,
 }
 
+fn lookup_answer(
+    result: windows::core::Result<String>,
+    fallback: impl FnOnce() -> Option<Vec<u8>>,
+) -> Answer {
+    let text = match result {
+        Err(e) if web::missing(&e) => {
+            fallback().map(|b| String::from_utf8_lossy(&b).into_owned())
+        }
+        Ok(text) => Some(text),
+        Err(_) => None,
+    };
+    match text {
+        Some(text) => release::read(&text).map_or(Answer::Nothing, Answer::Newest),
+        None => Answer::Silence,
+    }
+}
+
 /// What is remembered between two runs.
 pub fn memory_file() -> PathBuf {
     crate::app::file("update.json")
@@ -54,15 +71,70 @@ pub fn look(link: &Link) {
     let link = link.clone();
     thread("update", move || {
         let path = format!("repos/{REPO}/releases/latest");
-        let text = match web::get(&format!("https://api.github.com/{path}")) {
-            Err(e) if web::missing(&e) => Ok(gh(&[&path]).map(|b| String::from_utf8_lossy(&b).into_owned())),
-            r => r.map(Some),
-        };
-        link.send(Msg::Release(match text {
-            Ok(t) => t.and_then(|t| release::read(&t)).map_or(Answer::Nothing, Answer::Newest),
-            Err(_) => Answer::Silence,
-        }));
+        let result = web::get(&format!("https://api.github.com/{path}"));
+        link.send(Msg::Release(lookup_answer(result, || gh(&[&path]))));
     });
+}
+
+#[cfg(test)]
+mod lookup_tests {
+    use super::*;
+    use windows::core::{Error, HRESULT};
+
+    fn http_error(status: u32) -> Error {
+        Error::new(HRESULT((0x8019_0000u32 | status) as i32), "fixture")
+    }
+
+    fn verified_json() -> String {
+        format!(
+            r#"{{"tag_name":"v9.0.0","draft":false,"prerelease":false,
+            "html_url":"https://github.com/ojeshfr/stillbar/releases/tag/v9.0.0",
+            "assets":[{{"name":"stillbar.exe","size":100,
+            "digest":"sha256:{}",
+            "url":"https://api.github.com/repos/ojeshfr/stillbar/releases/assets/1",
+            "browser_download_url":"https://github.com/ojeshfr/stillbar/releases/download/v9.0.0/stillbar.exe"}}]}}"#,
+            "a".repeat(64)
+        )
+    }
+
+    #[test]
+    fn failed_private_fallback_preserves_uncertainty() {
+        let mut called = false;
+        let answer = lookup_answer(Err(http_error(404)), || {
+            called = true;
+            None
+        });
+        assert!(called);
+        assert!(matches!(answer, Answer::Silence));
+    }
+
+    #[test]
+    fn private_fallback_parses_verified_release() {
+        let answer = lookup_answer(Err(http_error(404)), || {
+            Some(verified_json().into_bytes())
+        });
+        assert!(matches!(answer, Answer::Newest(r) if r.version == release::Version(9, 0, 0)));
+    }
+
+    #[test]
+    fn successful_response_without_verified_release_is_nothing() {
+        let answer = lookup_answer(Ok("{}".into()), || panic!("unexpected fallback"));
+        assert!(matches!(answer, Answer::Nothing));
+        let answer = lookup_answer(Err(http_error(404)), || Some(b"{}".to_vec()));
+        assert!(matches!(answer, Answer::Nothing));
+    }
+
+    #[test]
+    fn other_errors_do_not_call_fallback() {
+        let answer = lookup_answer(Err(http_error(503)), || panic!("unexpected fallback"));
+        assert!(matches!(answer, Answer::Silence));
+    }
+
+    #[test]
+    fn public_success_does_not_call_fallback() {
+        let answer = lookup_answer(Ok(verified_json()), || panic!("unexpected fallback"));
+        assert!(matches!(answer, Answer::Newest(r) if r.version == release::Version(9, 0, 0)));
+    }
 }
 
 /// Fetch it and put it in place. When that has worked, this program only has to end.
