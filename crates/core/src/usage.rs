@@ -111,7 +111,7 @@ impl Plan {
         // A limit on everything says more than one on a single model.
         let whole: Vec<_> = self.windows.iter().filter(|w| w.label.is_empty()).collect();
         let from = if whole.is_empty() { self.windows.iter().collect() } else { whole };
-        let from = from.into_iter();
+        let from = from.into_iter().filter(|w| !w.expired(now));
         let found = match which {
             Number::Fullest => from.filter(|w| !w.expired(now)).max_by(|a, b| a.used.total_cmp(&b.used)),
             // The same spans the panel calls a session and a week. Of no known length is neither.
@@ -401,6 +401,43 @@ mod tests {
         assert_eq!(codex(reversed, 100).unwrap().windows, [win(70.0, 2000, 7 * DAY)]);
     }
 
+    #[test]
+    fn expired_preferred_duration_cannot_hide_active_window() {
+        let session = win(30.0, 9000, 5 * 3600);
+        let week = win(40.0, 9000, 7 * DAY + 60);
+        let p = plan(&[
+            win(95.0, 1000, 3600),
+            session.clone(),
+            win(95.0, 1000, 7 * DAY),
+            week.clone(),
+        ]);
+        assert_eq!(p.main(Number::Session, 1000), Some(session));
+        assert_eq!(p.main(Number::Week, 1000), Some(week));
+    }
+    #[test]
+    fn expiry_boundary_preserves_scope_and_active_duration_preference() {
+        for (which, preferred_length, other_length) in [
+            (Number::Session, 3600, 5 * 3600),
+            (Number::Week, 7 * DAY, 6 * DAY),
+        ] {
+            let preferred = win(30.0, 1000, preferred_length);
+            let other = win(80.0, 1001, other_length);
+            let mut p = plan(&[preferred.clone(), other.clone()]);
+            for _ in 0..2 {
+                assert_eq!(p.main(which, 999), Some(preferred.clone()));
+                assert_eq!(p.main(which, 1000), Some(other.clone()));
+                assert_eq!(p.main(which, 1001), None);
+                p.windows.reverse();
+            }
+        }
+        let all = win(10.0, 1000, 3600);
+        let model = Window { label: "Model session".into(), ..win(80.0, 0, 3600) };
+        let p = plan(&[all.clone(), model.clone()]);
+        assert_eq!(p.main(Number::Session, 999), Some(all));
+        assert_eq!(p.main(Number::Session, 1000), None);
+        assert_eq!(p.main(Number::Fullest, 1000), None);
+        assert_eq!(plan(&[model.clone()]).main(Number::Session, i64::MAX), Some(model));
+    }
     fn plan(windows: &[Window]) -> Plan {
         Plan { windows: windows.to_vec(), ..Default::default() }
     }
