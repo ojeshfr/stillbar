@@ -175,6 +175,10 @@ fn moment(v: &Value) -> Option<i64> {
         return Some(secs(if n > 1e11 { n / 1000.0 } else { n }));
     }
     let s = v.as_str()?;
+    valid_date_shape(s)?;
+    if s.len() != 10 {
+        valid_datetime(s)?;
+    }
     let day = Date::parse(s.get(..10)?)?;
     let part = |r: std::ops::Range<usize>| s.get(r).and_then(|x| x.parse::<i64>().ok());
     let mut t = day.days() * DAY;
@@ -190,18 +194,19 @@ fn moment(v: &Value) -> Option<i64> {
     Some(t)
 }
 
-/// A record timestamp suitable for anchoring a relative Codex deadline.
-fn record_time(v: &Value) -> Option<i64> {
-    if let Some(n) = v.as_f64() {
-        return (n > 0.0).then(|| moment(v)).flatten().filter(|t| *t > 0);
-    }
-    let s = v.as_str()?;
+fn valid_date_shape(s: &str) -> Option<()> {
     let b = s.as_bytes();
-    if !s.is_ascii() || b.len() < 20 || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
+    if !s.is_ascii() || b.len() < 10 || b[4] != b'-' || b[7] != b'-' ||
+        !b[..4].iter().chain(&b[5..7]).chain(&b[8..10]).all(u8::is_ascii_digit) {
         return None;
     }
-    if b[4] != b'-' || b[7] != b'-' ||
-        !b[..4].iter().chain(&b[5..7]).chain(&b[8..10]).all(u8::is_ascii_digit) {
+    Some(())
+}
+
+/// Validate the clock and zone before converting a timestamp.
+fn valid_datetime(s: &str) -> Option<()> {
+    let b = s.as_bytes();
+    if !s.is_ascii() || b.len() < 20 || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
         return None;
     }
     let number = |a: usize, z: usize| {
@@ -227,6 +232,14 @@ fn record_time(v: &Value) -> Option<i64> {
         if number(i + 1, i + 3)? > 23 || number(i + 4, i + 6)? > 59 {
             return None;
         }
+    }
+    Some(())
+}
+
+/// A record timestamp suitable for anchoring a relative Codex deadline.
+fn record_time(v: &Value) -> Option<i64> {
+    if v.as_str().is_some_and(|s| s.len() == 10) {
+        return None;
     }
     moment(v).filter(|t| *t > 0)
 }
@@ -378,6 +391,43 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reset_timestamps_reject_invalid_clocks_and_zones() {
+        let m = |s: &str| moment(&Value::String(s.into()));
+        for bad in [
+            "1970-01-02T25:00:00Z",
+            "1970-01-02T00:00:00+25:00",
+            "1970-01-02T00:00:00+01:60",
+            "1970-01-02T00:00:00garbage",
+            "1970-01-02X00:00:00Z",
+            "1970-1-02x",
+            "1970-02-30",
+        ] {
+            assert_eq!(m(bad), None, "{bad}");
+        }
+        assert_eq!(m("1970-01-01"), Some(0));
+        assert_eq!(m("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(m("1970-01-02"), Some(86_400));
+        assert_eq!(m("1970-01-02T00:30:00.123+01:00"), Some(84_600));
+        assert_eq!(moment(&serde_json::json!(1_700_000_000)), Some(1_700_000_000));
+        assert_eq!(moment(&serde_json::json!(1_700_000_000_000i64)), Some(1_700_000_000));
+    }
+
+    #[test]
+    fn provider_reset_does_not_invent_a_deadline() {
+        let json = r#"{"name":"Fixture","windows":[{"used":42,"resets_at":"1970-01-02T25:00:00Z"},{"used":21,"resets_at":"1970-01-03"}]}"#;
+        let plans = own(json, "fixture", 100);
+        assert_eq!(plans[0].windows[0].resets_at, 0);
+        assert_eq!(plans[0].windows[0].used, 42.0);
+        assert_eq!(plans[0].windows[1].resets_at, 172_800);
+        let third = r#"{"driver":"cursor","usageLimits":{"windows":[{"usedPercent":12,"resetsAt":"1970-01-02T00:00:00+25:00"},{"usedPercent":25,"resetsAt":"1970-01-02T01:00:00+01:00"}],"checkedAt":"1970-01-02T25:00:00Z"}}"#;
+        let other = t3(third).unwrap();
+        assert_eq!(other.windows[0].resets_at, 0);
+        assert_eq!(other.windows[0].used, 12.0);
+        assert_eq!(other.windows[1].resets_at, 86_400);
+        assert_eq!(other.seen, 0);
+    }
 
     #[test]
     fn antigravity_reset_respects_timezone_boundaries() {
