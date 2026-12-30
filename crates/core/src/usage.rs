@@ -285,7 +285,7 @@ pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
             };
             let Some(left) = b.get("remaining_fraction").and_then(Value::as_f64).filter(|f| (0.0..=1.0).contains(f)) else { continue };
             let used = (100.0 * (1.0 - left)) as f32;
-            let resets_at = b.get("reset_time").filter(|t| t.is_string()).and_then(moment).unwrap_or(0);
+            let resets_at = b.get("reset_time").filter(|t| t.is_string()).and_then(record_time).unwrap_or(0);
             let group = label.strip_suffix(" Models").unwrap_or(&label);
             let period = if length == 5 * 3600 { "5h" } else { "Week" };
             let w = Window { label: format!("{group} · {period}"), used, resets_at, length };
@@ -378,6 +378,25 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn antigravity_reset_respects_timezone_boundaries() {
+        for (reset, expected) in [
+            ("1970-01-02T00:30:00+01:00", 84_600),
+            ("1970-01-02T00:30:00.123+01:00", 84_600),
+            ("1970-01-02T23:30:00-01:00", 174_600),
+            ("1970-01-02T00:30:00+25:00", 0),
+            ("1970-01-02T00:30:00+01:60", 0),
+            ("1970-01-02T00:30:00garbage", 0),
+        ] {
+            let json = format!(
+                r#"{{"status":"SUCCESS","command":{{"name":"usage","data":{{"groups":[{{"name":"Gemini Models","buckets":[{{"window":"5h","remaining_fraction":0.5,"reset_time":"{reset}"}}]}}]}}}}}}"#
+            );
+            let p = antigravity(&json, 0).unwrap();
+            assert_eq!(p.windows[0].resets_at, expected, "{reset}");
+        }
+    }
+
     fn win(used: f32, resets_at: i64, length: i64) -> Window {
         Window { label: String::new(), used, resets_at, length }
     }
