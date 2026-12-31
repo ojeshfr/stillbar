@@ -21,7 +21,13 @@ pub fn towns(json: &str) -> Vec<Town> {
         .flatten()
         .filter_map(|t| {
             let region = [s(t, "admin1"), s(t, "country")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
-            Some(Town { name: s(t, "name"), region, lat: t["latitude"].as_f64()?, lon: t["longitude"].as_f64()? })
+            let name = s(t, "name");
+            let (lat, lon) = (t.get("latitude").and_then(Value::as_f64)?, t.get("longitude").and_then(Value::as_f64)?);
+            if name.trim().is_empty() || !lat.is_finite() || !(-90.0..=90.0).contains(&lat)
+                || !lon.is_finite() || !(-180.0..=180.0).contains(&lon) {
+                return None;
+            }
+            Some(Town { name, region, lat, lon })
         })
         .collect()
 }
