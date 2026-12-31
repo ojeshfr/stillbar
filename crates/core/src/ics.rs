@@ -88,7 +88,17 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
     let mut cur: Option<Raw> = None;
     let mut nested = 0usize;
     for line in unfolded.lines() {
-        let Some((head, val)) = line.split_once(':') else { continue };
+        let mut quoted = false;
+        let Some((head, val)) = line.bytes().enumerate().find_map(|(i, b)| match b {
+            b'"' => {
+                quoted = !quoted;
+                None
+            }
+            b':' if !quoted => Some((&line[..i], &line[i + 1..])),
+            _ => None,
+        }) else {
+            continue;
+        };
         let name = head.split(';').next().unwrap_or("").to_ascii_uppercase();
         match (name.as_str(), val) {
             ("BEGIN", "VEVENT") => {
