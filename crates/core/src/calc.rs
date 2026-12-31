@@ -56,6 +56,7 @@ impl P {
                 self.depth -= 1;
                 return Some(v);
             }
+            if !v.is_finite() { return None; }
         }
     }
     fn product(&mut self) -> Option<f64> {
@@ -70,6 +71,7 @@ impl P {
             } else {
                 return Some(v);
             }
+            if !v.is_finite() { return None; }
         }
     }
     fn unary(&mut self) -> Option<f64> {
@@ -93,6 +95,7 @@ impl P {
             }
             b = b.powf(self.unary()?);
             self.depth -= 1;
+            if !b.is_finite() { return None; }
         }
         Some(b)
     }
@@ -147,7 +150,7 @@ impl P {
             "abs" => v.abs(),
             "round" => v.round(),
             _ => return None,
-        })
+        }).filter(|r| r.is_finite())
     }
 }
 
@@ -179,6 +182,16 @@ mod tests {
         assert_eq!(show(-1e-10), "-0.0000000001");
         assert_eq!(eval("1/100000000000").map(show).as_deref(), Some("1e-11"));
         assert_eq!(eval("-1/100000000000").map(show).as_deref(), Some("-1e-11"));
+    }
+
+    #[test]
+    fn rejects_masked_nonfinite_intermediates() {
+        for invalid in ["1/(1/0)", "sqrt(-1)^0", "1/(10^999)", "(0/0)^0", "1^sqrt(-1)", "1/ln(0)", "1/(1e308+1e308)", "1/(1e200*1e200)", "1/(1e200(1e200))", "1/(0^-1)"] {
+            assert_eq!(eval(invalid), None, "{invalid}");
+        }
+        for (input, expected) in [("sqrt(9)^0", 1.0), ("0^0", 1.0), ("2(3+4)", 14.0), ("2^3^2", 512.0), ("2^-3", 0.125), ("15% of 80", 12.0), ("-2^2", -4.0)] {
+            assert_eq!(eval(input), Some(expected), "{input}");
+        }
     }
 
     #[test]
