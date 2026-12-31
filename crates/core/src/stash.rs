@@ -117,7 +117,8 @@ impl StashItem {
         match &self.kind {
             StashKind::Image(_) => self.picture.map_or(0, |p| p.bytes),
             StashKind::Text(t) => t.len() as u64,
-            _ => 0,
+            StashKind::Code { code, from } => (code.len() as u64).saturating_add(from.len() as u64),
+            StashKind::Files(f) => f.iter().fold(0u64, |acc, p| acc.saturating_add(p.len() as u64)),
         }
     }
     fn is_image(&self) -> bool {
@@ -251,6 +252,17 @@ mod tests {
     }
     const SHOT: Picture = Picture { w: 8, h: 6, bytes: 900, shot: true };
 
+    #[test]
+    fn nonpicture_budget_includes_codes_and_file_paths() {
+        let mut stash = Stash::default();
+        stash.push(StashKind::Code { code: "a".repeat(800000), from: "test".into() }, 1, None);
+        stash.push(StashKind::Code { code: "b".repeat(800000), from: "test".into() }, 2, None);
+        assert_eq!(stash.items.len(), 1, "code payloads count toward the nonpicture limit");
+        let mut files = Stash::default();
+        files.push(StashKind::Files(vec!["a".repeat(800000)]), 1, None);
+        files.push(StashKind::Files(vec!["b".repeat(800000)]), 2, None);
+        assert_eq!(files.items.len(), 1, "file path payloads count toward the nonpicture limit");
+    }
     #[test]
     fn moves_up_and_forgets() {
         let mut s = Stash::default();
