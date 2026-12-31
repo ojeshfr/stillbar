@@ -99,11 +99,17 @@ fn drop_joiner(words: &mut Vec<&str>) {
 /// `25`, `10m`, `1h 30m`, `90s`, `1:30` → seconds.
 pub fn duration(text: &str) -> Option<i64> {
     let t = text.trim().to_lowercase();
-    if let Ok(m) = t.parse::<i64>() {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if digits(&t) {
+        let m = t.parse::<i64>().ok()?;
         return (1..=1440).contains(&m).then(|| m * 60);
     }
     if let Some((m, s)) = t.split_once(':') {
-        let v = m.trim().parse::<i64>().ok()?.checked_mul(60)?.checked_add(s.trim().parse().ok()?)?;
+        let (m, s) = (m.trim(), s.trim());
+        if !digits(m) || !digits(s) { return None; }
+        let (m, s) = (m.parse::<i64>().ok()?, s.parse::<i64>().ok()?);
+        if s >= 60 { return None; }
+        let v = m.checked_mul(60)?.checked_add(s)?;
         return (v > 0 && v <= DAY_MAX).then_some(v);
     }
     let (mut total, mut num) = (0i64, String::new());
@@ -123,14 +129,26 @@ pub fn duration(text: &str) -> Option<i64> {
         unit.clear();
         Some(())
     };
+    let mut spaced = false;
     for c in t.chars() {
         if c.is_ascii_digit() {
             if !unit.is_empty() {
                 flush(&mut num, &mut unit)?;
+            } else if spaced && !num.is_empty() {
+                return None;
             }
             num.push(c);
-        } else if c.is_alphabetic() {
+            spaced = false;
+        } else if c.is_ascii_alphabetic() {
+            if num.is_empty() || (spaced && !unit.is_empty()) {
+                return None;
+            }
             unit.push(c);
+            spaced = false;
+        } else if c.is_whitespace() {
+            spaced = true;
+        } else {
+            return None;
         }
     }
     flush(&mut num, &mut unit)?;
@@ -153,6 +171,15 @@ mod tests {
         assert_eq!(p("Buy 2 tickets"), Some(("Buy 2 tickets".into(), t, None)));
         assert_eq!(p("15:00"), None);
         assert_eq!(p("  "), None);
+    }
+    #[test]
+    fn invalid_duration_separators_are_not_silently_ignored() {
+        for s in ["1.5h", "-5m", "1:90", "2-5m", "1 5m", "1: -10", "1h!30m", "+5", "5 m in", "1:60", "1:2:3", "1440:01"] {
+            assert_eq!(duration(s), None, "{s}");
+        }
+        for (s, expected) in [("1h30m",5400),("1h 30m",5400),("90s",90),("1:30",90),("5 min",300)] {
+            assert_eq!(duration(s),Some(expected),"{s}");
+        }
     }
     #[test]
     fn durations() {
