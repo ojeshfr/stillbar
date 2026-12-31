@@ -155,6 +155,16 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
         })
         .unwrap_or_default();
     let places: Vec<i64> = get("BYSETPOS").map(|v| v.split(',').filter_map(|n| n.parse().ok()).collect()).unwrap_or_default();
+    let month_days: Option<Vec<i64>> = get("BYMONTHDAY").map(|v| {
+        let mut d: Vec<i64> = v
+            .split(',')
+            .filter_map(|n| n.parse::<i64>().ok())
+            .filter(|&n| matches!(n, -31..=-1 | 1..=31))
+            .collect();
+        d.sort();
+        d.dedup();
+        d
+    });
     let freq = get("FREQ").unwrap_or("");
     let max_day = Date::new(9999, 12, 31).days();
     let days_left = max_day - d0.days();
@@ -179,7 +189,7 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
         if t >= lo {
             push(t);
         }
-        true
+        left > 0
     };
     // Bounded: 200 years of daily events.
     for i in 0..73_000i64 {
@@ -198,19 +208,31 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
             }
             "MONTHLY" => {
                 let first = Date { d: 1, ..d0 }.add_months(k as i32);
-                if by.is_empty() {
+                if month_days.is_none() && by.is_empty() {
                     let d = Date { d: d0.d, ..first };
                     if d.d <= first.month_len() {
                         emit(d)
                     } else {
                         first.days() * DAY < hi
                     }
+                } else if matches!(month_days.as_deref(), Some([])) || first.days() * DAY >= hi || first.days() * DAY > until {
+                    false
                 } else {
                     let len = first.month_len() as i64;
                     let weekday = first.weekday();
-                    // Visit each matching date once, in order, before applying COUNT and UNTIL.
+                    // Visit each matching date once, in order, before applying BYSETPOS, COUNT, and UNTIL.
                     let days: Vec<i64> = (0..len)
                         .filter(|&day| {
+                            let md_ok = match month_days.as_deref() {
+                                Some(md) => md.contains(&(day + 1)) || md.contains(&(day - len)),
+                                None => true,
+                            };
+                            if !md_ok {
+                                return false;
+                            }
+                            if by.is_empty() {
+                                return true;
+                            }
                             let w = (weekday + day as usize) % 7;
                             let nth = day / 7 + 1;
                             let from_end = -((len - 1 - day) / 7 + 1);
@@ -247,6 +269,17 @@ mod tests {
     fn list(body: &str, from: Date, days: i64) -> Vec<(String, String)> {
         let t = format!("BEGIN:VCALENDAR\r\n{}\r\nEND:VCALENDAR", body.replace('\n', "\r\n"));
         events(&t, from, from.add(days), &|u| u + 3600).into_iter().map(|e| (e.title, format!("{} {}", Date::of(e.start).key(), crate::date::clock(crate::date::minutes(e.start), true)))).collect()
+    }
+    #[test]
+    fn monthly_monthdays_support_positive_negative_intersections_and_count() {
+        let days = |rule: &str, start: &str, extra: &str| list(&format!("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:{start}\nRRULE:{rule}\n{extra}\nEND:VEVENT"), Date::new(2027,1,1), 160).into_iter().map(|x| x.1.split(' ').next().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(days("FREQ=MONTHLY;BYMONTHDAY=1,-1;COUNT=6", "20270101T090000", ""), ["2027-01-01","2027-01-31","2027-02-01","2027-02-28","2027-03-01","2027-03-31"]);
+        assert_eq!(days("FREQ=MONTHLY;BYMONTHDAY=-1;COUNT=3", "20270131T090000", ""), ["2027-01-31","2027-02-28","2027-03-31"]);
+        assert_eq!(days("FREQ=MONTHLY;BYMONTHDAY=31,-1;COUNT=3", "20270131T090000", ""), ["2027-01-31","2027-02-28","2027-03-31"]);
+        assert_eq!(days("FREQ=MONTHLY;BYMONTHDAY=1,-1;BYSETPOS=-1;COUNT=3", "20270131T090000", ""), ["2027-01-31","2027-02-28","2027-03-31"]);
+        assert_eq!(days("FREQ=MONTHLY;BYMONTHDAY=1,2,3;BYDAY=MO;COUNT=3", "20270201T090000", ""), ["2027-02-01","2027-03-01","2027-05-03"]);
+        assert_eq!(days("FREQ=MONTHLY;BYMONTHDAY=-1;COUNT=3", "20270131T090000", "EXDATE:20270228T090000"), ["2027-01-31","2027-03-31"]);
+        assert!(days("FREQ=MONTHLY;BYMONTHDAY=0,99,-99,invalid", "20270101T090000", "").is_empty());
     }
     #[test]
     fn malformed_stamp_does_not_create_an_event() {
