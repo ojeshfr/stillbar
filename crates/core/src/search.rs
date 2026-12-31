@@ -17,16 +17,54 @@ pub fn fold(c: char) -> char {
     }
 }
 
+fn is_supported_mark(base: char, mark: char) -> bool {
+    match base.to_ascii_lowercase() {
+        'a' => matches!(mark, '\u{0300}' | '\u{0301}' | '\u{0302}' | '\u{0303}' | '\u{0308}' | '\u{030A}' | '\u{0328}'),
+        'c' => matches!(mark, '\u{0301}' | '\u{030C}' | '\u{0327}'),
+        'e' => matches!(mark, '\u{0300}' | '\u{0301}' | '\u{0302}' | '\u{0308}' | '\u{030C}' | '\u{0328}'),
+        'i' => matches!(mark, '\u{0300}' | '\u{0301}' | '\u{0302}' | '\u{0308}'),
+        'n' => matches!(mark, '\u{0301}' | '\u{0303}' | '\u{030C}'),
+        'o' => matches!(mark, '\u{0300}' | '\u{0301}' | '\u{0302}' | '\u{0303}' | '\u{0308}'),
+        's' => matches!(mark, '\u{0301}' | '\u{030C}'),
+        'u' => matches!(mark, '\u{0300}' | '\u{0301}' | '\u{0302}' | '\u{0308}' | '\u{030A}'),
+        'y' => matches!(mark, '\u{0301}' | '\u{0308}'),
+        'z' => matches!(mark, '\u{0301}' | '\u{0307}' | '\u{030C}'),
+        _ => false,
+    }
+}
+
+fn for_each_normalized(s: &str, mut push: impl FnMut(char, char)) {
+    let mut prev = None;
+    for c in s.chars() {
+        if matches!(prev, Some(base) if is_supported_mark(base, c)) {
+            prev = None;
+            continue;
+        }
+        push(c, fold(c));
+        prev = Some(c);
+    }
+}
+
 /// Higher is better; `None` when `query` does not match. Every query word must match somewhere.
 pub fn score(query: &str, name: &str) -> Option<i32> {
-    let name: Vec<char> = name.chars().collect();
-    let low: Vec<char> = name.iter().map(|&c| fold(c)).collect();
-    let start = |i: usize| i == 0 || !low[i - 1].is_alphanumeric() || (name[i].is_uppercase() && name[i - 1].is_lowercase()) || (low[i].is_ascii_digit() && !low[i - 1].is_ascii_digit());
+    let mut raw = Vec::with_capacity(name.len());
+    let mut low = Vec::with_capacity(name.len());
+    for_each_normalized(name, |c, f| {
+        raw.push(c);
+        low.push(f);
+    });
+    let start = |i: usize| {
+        i == 0
+            || !low[i - 1].is_alphanumeric()
+            || (raw[i].is_uppercase() && raw[i - 1].is_lowercase())
+            || (low[i].is_ascii_digit() && !low[i - 1].is_ascii_digit())
+    };
     let mut total = 0;
     let mut any = false;
     for word in query.split_whitespace() {
         any = true;
-        let q: Vec<char> = word.chars().map(fold).collect();
+        let mut q = Vec::with_capacity(word.len());
+        for_each_normalized(word, |_, f| q.push(f));
         total += word_score(&q, &low, &start)?;
     }
     any.then_some(total - (low.len() as i32) / 4)
@@ -121,6 +159,22 @@ mod tests {
     use super::*;
     fn best<'a>(q: &str, names: &[&'a str]) -> Option<&'a str> {
         names.iter().filter_map(|n| score(q, n).map(|s| (s, *n))).max_by_key(|x| x.0).map(|x| x.1)
+    }
+    #[test]
+    fn supported_decomposed_latin_matches_precomposed_without_losing_word_starts() {
+        for (nfc,nfd) in [("Café","Cafe\u{301}"),("Zółć","Zo\u{301}łc\u{301}"),("CaféBar 2","Cafe\u{301}Bar 2"),("École","E\u{301}cole"),("Żółć","Z\u{307}o\u{301}łc\u{301}")] {
+            let expected=score(nfc,nfc);
+            assert!(expected.is_some());
+            assert_eq!(score(nfd,nfc),expected);
+            assert_eq!(score(nfc,nfd),expected);
+            assert_eq!(score(nfd,nfd),expected);
+        }
+        assert_eq!(score("CB", "Cafe\u{301}Bar"), score("CB", "CaféBar"));
+        assert_eq!(score("2", "Cafe\u{301}2"), score("2", "Café2"));
+        assert_eq!(score("", "Cafe\u{301}"),None);
+        for value in ["α\u{301}","и\u{306}","क\u{301}","r\u{30c}","a\u{304}","\u{301}"] {
+            let mut raw=String::new();for_each_normalized(value,|c,_|raw.push(c));assert_eq!(raw,value);
+        }
     }
     #[test]
     fn ranks() {
