@@ -25,7 +25,26 @@ struct Raw {
 }
 
 fn unescape(s: &str) -> String {
-    s.replace("\\n", " ").replace("\\N", " ").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\").trim().to_string()
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') | Some('N') => out.push(' '),
+                Some('\\') => out.push('\\'),
+                Some(',') => out.push(','),
+                Some(';') => out.push(';'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out.trim().to_string()
 }
 
 /// `20261224T150000Z`, `20261224T150000`, `20261224`. Returns local seconds and "is a whole day".
@@ -224,6 +243,26 @@ mod tests {
         assert_eq!(stamp("20261224T125959Z", &|u| u + 3600).unwrap().0, stamp("20261224T125959", &|u| u).unwrap().0 + 3600);
         assert_eq!(stamp("20261231T235960Z", &|u| u).unwrap().0, Date::new(2027, 1, 1).days() * DAY);
         assert!(list("BEGIN:VEVENT\nSUMMARY:Bad\nDTSTART:20261224oops\nEND:VEVENT", Date::new(2026, 12, 24), 1).is_empty());
+    }
+
+    #[test]
+    fn escaped_backslashes_are_decoded_only_once() {
+        assert_eq!(unescape(r"C:\\new"), r"C:\new");
+        assert_eq!(unescape(r"one\nnext\Nlast"), "one next last");
+        assert_eq!(unescape(r"Design\, rev\; ok"), "Design, rev; ok");
+        assert_eq!(unescape(r"\\,\\;\\N"), r"\,\;\N");
+        assert_eq!(unescape(r"trailing\"), r"trailing\");
+        assert_eq!(unescape(r"\t\:"), r"\t\:");
+        let raw = r"BEGIN:VEVENT
+SUMMARY:C:\\new\, notes\nBring laptop
+LOCATION:Room 4\; C:\\New
+DTSTART:20261224T100000
+END:VEVENT";
+        let day = Date::new(2026, 12, 24);
+        let result = events(raw, day, day.add(1), &|u| u);
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].title, r"C:\new, notes Bring laptop");
+        assert_eq!(result[0].place, r"Room 4; C:\New");
     }
 
     #[test]
