@@ -122,7 +122,15 @@ pub fn contributions(html: &str) -> Vec<(Date, u8, u32)> {
             let tag = t.split('>').next()?;
             let date = Date::parse(&attr(tag, "data-date")?)?;
             let n = attr(tag, "id").and_then(|id| counts.get(&id).copied()).unwrap_or(0);
-            Some((date, attr(tag, "data-level")?.parse().ok()?, n))
+            let level = match attr(tag, "data-level")?.as_str() {
+                "0" => 0,
+                "1" => 1,
+                "2" => 2,
+                "3" => 3,
+                "4" => 4,
+                _ => return None,
+            };
+            Some((date, level, n))
         })
         .collect();
     out.sort();
