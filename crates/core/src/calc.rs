@@ -106,7 +106,20 @@ impl P {
             self.i += 1;
         }
         if self.i > s {
-            return self.c[s..self.i].iter().collect::<String>().parse().ok();
+            if self.peek().is_some_and(|c| c == 'e' || c == 'E') {
+                self.i += 1;
+                if self.peek().is_some_and(|c| c == '+' || c == '-') {
+                    self.i += 1;
+                }
+                let exp_start = self.i;
+                while self.peek().is_some_and(|c| c.is_ascii_digit()) {
+                    self.i += 1;
+                }
+                if self.i == exp_start {
+                    return None;
+                }
+            }
+            return self.c[s..self.i].iter().collect::<String>().parse::<f64>().ok().filter(|v| v.is_finite());
         }
         while self.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
             self.i += 1;
@@ -141,6 +154,20 @@ impl P {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scientific_literals_work_inside_expressions() {
+        assert_eq!(eval("1e-11*2"), Some(2e-11));
+        assert_eq!(eval("1E+3/2"), Some(500.0));
+        assert_eq!(eval(".5e-10*2"), Some(1e-10));
+        assert_eq!(eval("1e+2+3"), Some(103.0));
+        assert_eq!(eval("(-1e-11)*2"), Some(-2e-11));
+        assert_eq!(eval("2*e"), Some(2.0 * std::f64::consts::E));
+        assert_eq!(eval("1e-11*e"), Some(1e-11 * std::f64::consts::E));
+        assert_eq!(eval("1e-400*2"), Some(0.0));
+        for bad in ["1e-11", "1e", "1E+", "1e+-2", "1ee2", "1e2e3", ".e5", "1e2.5", "1e400+1", "1/1e400", "1e308*10"] {
+            assert_eq!(eval(bad), None, "{bad}");
+        }
+    }
     #[test]
     fn tiny_nonzero_values_remain_nonzero() {
         for v in [1e-11, -1e-11, 4.9e-11, -4.9e-11, f64::MIN_POSITIVE, f64::from_bits(1), -f64::from_bits(1)] {
