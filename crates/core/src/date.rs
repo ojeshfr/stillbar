@@ -67,8 +67,12 @@ impl Date {
         format!("{:04}-{:02}-{:02}", self.y, self.m, self.d)
     }
     pub fn parse(s: &str) -> Option<Self> {
-        let mut p = s.splitn(3, '-');
-        let d = Self { y: p.next()?.parse().ok()?, m: p.next()?.parse().ok()?, d: p.next()?.get(..2)?.parse().ok()? };
+        let b = s.as_bytes();
+        if b.len() != 10 || b[4] != b'-' || b[7] != b'-'
+            || !b[..4].iter().chain(&b[5..7]).chain(&b[8..]).all(u8::is_ascii_digit) {
+            return None;
+        }
+        let d = Self { y: s[..4].parse().ok()?, m: s[5..7].parse().ok()?, d: s[8..].parse().ok()? };
         (1..=12).contains(&d.m).then_some(d).filter(|d| d.d >= 1 && d.d <= d.month_len())
     }
 }
