@@ -30,16 +30,36 @@ fn unescape(s: &str) -> String {
 
 /// `20261224T150000Z`, `20261224T150000`, `20261224`. Returns local seconds and "is a whole day".
 fn stamp(v: &str, to_local: &dyn Fn(i64) -> i64) -> Option<(i64, bool)> {
-    let n = |a: usize, b: usize| v.get(a..b)?.parse::<i64>().ok();
+    let b = v.as_bytes();
+    let utc = match b.len() {
+        8 => false,
+        15 if b[8] == b'T' => false,
+        16 if b[8] == b'T' && b[15] == b'Z' => true,
+        _ => return None,
+    };
+    let n = |a: usize, c: usize| -> Option<i64> {
+        let mut val = 0i64;
+        for &ch in b.get(a..c)? {
+            if !ch.is_ascii_digit() {
+                return None;
+            }
+            val = val * 10 + (ch - b'0') as i64;
+        }
+        Some(val)
+    };
     let d = Date::new(n(0, 4)? as i32, n(4, 6)? as u8, n(6, 8)? as u8);
     if !(1..=12).contains(&d.m) || d.d == 0 || d.d > d.month_len() {
         return None;
     }
-    if v.len() < 15 {
+    if b.len() == 8 {
         return Some((d.days() * DAY, true));
     }
-    let t = d.days() * DAY + n(9, 11)? * 3600 + n(11, 13)? * 60 + n(13, 15)?;
-    Some((if v.ends_with('Z') { to_local(t) } else { t }, false))
+    let (hh, mm, ss) = (n(9, 11)?, n(11, 13)?, n(13, 15)?);
+    if hh > 23 || mm > 59 || ss > 60 {
+        return None;
+    }
+    let t = d.days() * DAY + hh * 3600 + mm * 60 + ss;
+    Some((if utc { to_local(t) } else { t }, false))
 }
 
 /// Everything touching `from..to` (days, `to` excluded). `to_local` turns UTC seconds into local ones.
@@ -194,6 +214,18 @@ mod tests {
         let t = format!("BEGIN:VCALENDAR\r\n{}\r\nEND:VCALENDAR", body.replace('\n', "\r\n"));
         events(&t, from, from.add(days), &|u| u + 3600).into_iter().map(|e| (e.title, format!("{} {}", Date::of(e.start).key(), crate::date::clock(crate::date::minutes(e.start), true)))).collect()
     }
+    #[test]
+    fn malformed_stamp_does_not_create_an_event() {
+        for invalid in ["20261224oops", "20261224T", "20261224X123000", "20261224T246000", "20261224T126000", "20261224T125061", "20261224T123000junk", "20261224T123000ZZ", "20261224+123000", "+0261224", "20261224T+13000", "20261224t123000", "20261224T123000z", "20260229", "20261224T12300\u{0660}"] {
+            assert!(stamp(invalid, &|u| u).is_none(), "{invalid}");
+        }
+        assert_eq!(stamp("20261224", &|u| u).unwrap().1, true);
+        assert_eq!(stamp("20261224T125959", &|u| u).unwrap().1, false);
+        assert_eq!(stamp("20261224T125959Z", &|u| u + 3600).unwrap().0, stamp("20261224T125959", &|u| u).unwrap().0 + 3600);
+        assert_eq!(stamp("20261231T235960Z", &|u| u).unwrap().0, Date::new(2027, 1, 1).days() * DAY);
+        assert!(list("BEGIN:VEVENT\nSUMMARY:Bad\nDTSTART:20261224oops\nEND:VEVENT", Date::new(2026, 12, 24), 1).is_empty());
+    }
+
     #[test]
     fn single_folded_and_utc() {
         let r = list("BEGIN:VEVENT\nSUMMARY:Design\\, rev\n iew\nDTSTART:20261224T130000Z\nDTEND:20261224T140000Z\nBEGIN:VALARM\nSUMMARY:no\nEND:VALARM\nEND:VEVENT", Date::new(2026, 12, 24), 1);
