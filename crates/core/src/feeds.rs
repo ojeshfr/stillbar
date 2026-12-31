@@ -73,6 +73,7 @@ pub fn weather(json: &str) -> Option<Weather> {
     let v: Value = serde_json::from_str(json).ok()?;
     let c = v.get("current")?;
     let f = |x: &Value| x.as_f64().unwrap_or(0.0) as f32;
+    let temp_f32 = |x: &Value| x.as_f64().map(|n| n as f32).filter(|n| n.is_finite());
     let now = c["time"].as_str()?;
     let h = &v["hourly"];
     let hours = h["time"]
@@ -81,14 +82,14 @@ pub fn weather(json: &str) -> Option<Weather> {
         .enumerate()
         .filter(|(_, t)| t.as_str().is_some_and(|t| t >= now.get(..13).unwrap_or(now)))
         .take(24)
-        .filter_map(|(i, t)| Some((t.as_str()?.get(11..13)?.parse().ok()?, f(&h["temperature_2m"][i]), sky(h["weather_code"][i].as_i64()?), f(&h["precipitation_probability"][i]))))
+        .filter_map(|(i, t)| Some((t.as_str()?.get(11..13)?.parse().ok()?, temp_f32(&h["temperature_2m"][i])?, sky(h["weather_code"][i].as_i64()?), f(&h["precipitation_probability"][i]))))
         .collect();
     let d = &v["daily"];
     let days = d["time"]
         .as_array()?
         .iter()
         .enumerate()
-        .filter_map(|(i, t)| Some((Date::parse(t.as_str()?)?, f(&d["temperature_2m_min"][i]), f(&d["temperature_2m_max"][i]), sky(d["weather_code"][i].as_i64()?))))
+        .filter_map(|(i, t)| Some((Date::parse(t.as_str()?)?, temp_f32(&d["temperature_2m_min"][i])?, temp_f32(&d["temperature_2m_max"][i])?, sky(d["weather_code"][i].as_i64()?))))
         .collect();
     Some(Weather {
         temp: c.get("temperature_2m")?.as_f64().map(|x| x as f32).filter(|x| x.is_finite())?,
