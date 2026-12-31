@@ -48,12 +48,19 @@
       <div>
         <h2 id="download-title">Try Stillbar.</h2>
         <p>A free, open-source Windows 11 shell.</p>
-        <a class="primary" href="https://github.com/ojeshfr/stillbar/releases/latest/download/stillbar.exe">Download Stillbar</a>
+        <a class="primary" href="https://github.com/ojeshfr/stillbar/releases/download/v0.4.6/stillbar.exe">Download Stillbar</a>
         <a class="quiet release-link" href="https://github.com/ojeshfr/stillbar/releases">Release notes</a>
         <p class="compat">Version 0.4.6, x64, unsigned early build</p>
       </div>
       <aside class="instructions" aria-label="Getting started">
         <h3>Try it before replacing anything.</h3>
+        <details class="verify" open>
+          <summary>Verify download before running (SHA-256)</summary>
+          <p>The v0.4.6 executable is 3,504,640 bytes. Before running it, open PowerShell in the folder containing <code>stillbar.exe</code> and check:</p>
+          <pre><code>Get-FileHash -Algorithm SHA256 -LiteralPath '.\stillbar.exe' | Select-Object -ExpandProperty Hash</code></pre>
+          <p>Expected SHA-256: <code class="verify-hash">20410557c36373bad38b9fd3254545612a93ba34a686c6abe314a64587449c89</code></p>
+          <p><a href="https://github.com/ojeshfr/stillbar/releases/download/v0.4.6/SHA256SUMS">View the v0.4.6 checksum file</a>. A matching hash confirms file integrity, not code signing or publisher trust. If it does not match, do not run the file.</p>
+        </details>
         <p>Open a terminal in your Downloads folder, then run:</p>
         <pre><code>stillbar.exe --try</code></pre>
         <p>Trial mode keeps the Windows taskbar. Quit with <code>stillbar.exe --quit</code>. If needed, restore the taskbar with <code>stillbar.exe --restore</code>.</p>

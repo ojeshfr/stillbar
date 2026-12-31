@@ -75,3 +75,14 @@ code {font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
   .showcase,.feature-row img {border-radius:12px}
 }
 @media(prefers-reduced-motion:reduce) {html{scroll-behavior:auto}.primary{transition:none}.primary:hover,.primary:active{transform:none}}
+
+/* Release checksum verification, scoped to the download card. */
+.verify {margin-top:16px;padding:14px 16px;background:var(--paper);border:1px solid var(--line);border-radius:12px;min-width:0}
+.verify summary {cursor:pointer;font-size:15px;font-weight:650;color:var(--ink);min-height:44px;padding:10px 0}
+.verify summary:focus-visible {outline:3px solid var(--focus);outline-offset:4px;border-radius:5px}
+.verify p {margin-top:10px;font-size:15px}
+.verify a {color:var(--accent);font-weight:550;text-decoration:underline;text-underline-offset:3px}
+.verify pre {margin:10px 0 0;padding:10px 12px;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.verify pre code {white-space:pre-wrap;overflow-wrap:anywhere}
+.verify-hash {display:block;margin-top:6px;padding:8px 10px;background:var(--panel);border-radius:6px;color:var(--ink);font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+@media(max-width:400px) {.verify {padding:12px}}
