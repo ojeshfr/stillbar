@@ -143,6 +143,7 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
     let until = get("UNTIL").and_then(|v| stamp(v, to_local)).map(|(t, day)| if day { t + DAY - 1 } else { t }).unwrap_or(i64::MAX);
     let (d0, tod) = (Date::of(start), start.rem_euclid(DAY));
     let names = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+    let wkst = get("WKST").and_then(|s| names.iter().position(|n| *n == s)).unwrap_or(0);
     let by: Vec<(i64, usize)> = get("BYDAY")
         .map(|v| {
             v.split(',')
@@ -176,10 +177,12 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
             "DAILY" => emit(d0.add(k)),
             "WEEKLY" if by.is_empty() => emit(d0.add(7 * k)),
             "WEEKLY" => {
-                let mon = d0.week_start(true).add(7 * k);
-                let mut days: Vec<usize> = by.iter().map(|b| b.1).collect();
+                let off = (d0.weekday() + 7 - wkst) % 7;
+                let start_wk = d0.add(7 * k - off as i64);
+                let mut days: Vec<usize> = by.iter().map(|b| (b.1 + 7 - wkst) % 7).collect();
                 days.sort();
-                days.into_iter().all(|w| emit(mon.add(w as i64)))
+                days.dedup();
+                days.into_iter().all(|w| emit(start_wk.add(w as i64)))
             }
             "MONTHLY" => {
                 let first = Date { d: 1, ..d0 }.add_months(k as i32);
@@ -269,6 +272,19 @@ END:VEVENT";
     fn single_folded_and_utc() {
         let r = list("BEGIN:VEVENT\nSUMMARY:Design\\, rev\n iew\nDTSTART:20261224T130000Z\nDTEND:20261224T140000Z\nBEGIN:VALARM\nSUMMARY:no\nEND:VALARM\nEND:VEVENT", Date::new(2026, 12, 24), 1);
         assert_eq!(r, [("Design, review".to_string(), "2026-12-24 14:00".to_string())]);
+    }
+    #[test]
+    fn weekly_interval_respects_explicit_week_start() {
+        let r = list("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:20270105T090000\nRRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,SU;WKST=SU;COUNT=3\nEND:VEVENT", Date::new(2027, 1, 1), 40);
+        assert_eq!(r.iter().map(|x|x.1.as_str()).collect::<Vec<_>>(), ["2027-01-05 9:00", "2027-01-17 9:00", "2027-01-19 9:00"]);
+        let start=Date::new(2027,1,1);
+        let dates=|rule:&str| list(&format!("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:20270105T090000\nRRULE:{rule}\nEND:VEVENT"),start,40).into_iter().map(|x|x.1).collect::<Vec<_>>();
+        for suffix in ["", ";WKST=MO", ";WKST=XX"] {
+            assert_eq!(dates(&format!("FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,SU;COUNT=3{suffix}")), ["2027-01-05 9:00", "2027-01-10 9:00", "2027-01-19 9:00"]);
+        }
+        assert_eq!(dates("FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,SU,TU;WKST=SU;COUNT=3"), ["2027-01-05 9:00", "2027-01-17 9:00", "2027-01-19 9:00"]);
+        assert_eq!(dates("FREQ=WEEKLY;INTERVAL=2;WKST=SU;COUNT=3"), ["2027-01-05 9:00", "2027-01-19 9:00", "2027-02-02 9:00"]);
+        assert_eq!(dates("FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,SU;WKST=SU;UNTIL=20270118T235959"), ["2027-01-05 9:00", "2027-01-17 9:00"]);
     }
     #[test]
     fn weekly_with_exceptions_and_moves() {
