@@ -85,7 +85,7 @@ pub fn weather(json: &str) -> Option<Weather> {
         .filter_map(|(i, t)| Some((Date::parse(t.as_str()?)?, f(&d["temperature_2m_min"][i]), f(&d["temperature_2m_max"][i]), sky(d["weather_code"][i].as_i64()?))))
         .collect();
     Some(Weather {
-        temp: f(&c["temperature_2m"]),
+        temp: c.get("temperature_2m")?.as_f64().map(|x| x as f32).filter(|x| x.is_finite())?,
         feels: f(&c["apparent_temperature"]),
         wind: f(&c["wind_speed_10m"]),
         humidity: f(&c["relative_humidity_2m"]),
