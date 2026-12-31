@@ -86,15 +86,21 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
     let unfolded = text.replace("\r\n", "\n").replace("\n ", "").replace("\n\t", "");
     let mut raws: Vec<Raw> = Vec::new();
     let mut cur: Option<Raw> = None;
-    let mut nested = 0;
+    let mut nested = 0usize;
     for line in unfolded.lines() {
         let Some((head, val)) = line.split_once(':') else { continue };
         let name = head.split(';').next().unwrap_or("").to_ascii_uppercase();
         match (name.as_str(), val) {
-            ("BEGIN", "VEVENT") => cur = Some(Raw::default()),
-            ("END", "VEVENT") => raws.extend(cur.take()),
-            ("BEGIN", _) if cur.is_some() => nested += 1,
-            ("END", _) if cur.is_some() => nested -= 1,
+            ("BEGIN", "VEVENT") => {
+                cur = Some(Raw::default());
+                nested = 0;
+            }
+            ("END", "VEVENT") => {
+                raws.extend(cur.take());
+                nested = 0;
+            }
+            ("BEGIN", _) if cur.is_some() => nested = nested.saturating_add(1),
+            ("END", _) if cur.is_some() => nested = nested.saturating_sub(1),
             _ => {}
         }
         let Some(r) = cur.as_mut().filter(|_| nested == 0) else { continue };
