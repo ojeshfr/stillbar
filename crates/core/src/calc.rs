@@ -19,7 +19,11 @@ pub fn show(v: f64) -> String {
         return format!("{}", v as i64);
     }
     let s = format!("{v:.10}");
-    s.trim_end_matches('0').trim_end_matches('.').to_string()
+    let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+    if v != 0.0 && v.is_finite() && (trimmed == "0" || trimmed == "-0") {
+        return format!("{v:e}");
+    }
+    trimmed.to_string()
 }
 
 struct P {
@@ -137,6 +141,19 @@ impl P {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tiny_nonzero_values_remain_nonzero() {
+        for v in [1e-11, -1e-11, 4.9e-11, -4.9e-11, f64::MIN_POSITIVE, f64::from_bits(1), -f64::from_bits(1)] {
+            assert_eq!(show(v).parse::<f64>().unwrap().to_bits(), v.to_bits());
+        }
+        assert_eq!(show(0.0), "0");
+        assert_eq!(show(-0.0), "0");
+        assert_eq!(show(1e-10), "0.0000000001");
+        assert_eq!(show(-1e-10), "-0.0000000001");
+        assert_eq!(eval("1/100000000000").map(show).as_deref(), Some("1e-11"));
+        assert_eq!(eval("-1/100000000000").map(show).as_deref(), Some("-1e-11"));
+    }
+
     #[test]
     fn works() {
         let ok = |s: &str, v: &str| assert_eq!(eval(s).map(show).as_deref(), Some(v), "{s}");
