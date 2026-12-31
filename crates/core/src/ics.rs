@@ -156,7 +156,18 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
         .unwrap_or_default();
     let places: Vec<i64> = get("BYSETPOS").map(|v| v.split(',').filter_map(|n| n.parse().ok()).collect()).unwrap_or_default();
     let freq = get("FREQ").unwrap_or("");
+    let max_day = Date::new(9999, 12, 31).days();
+    let days_left = max_day - d0.days();
+    let max_k = match freq {
+        "DAILY" => days_left,
+        "WEEKLY" if by.is_empty() => days_left / 7,
+        "WEEKLY" => (days_left + ((d0.weekday() + 7 - wkst) % 7) as i64) / 7,
+        "MONTHLY" => (9999 - i64::from(d0.y)) * 12 + (12 - i64::from(d0.m)),
+        "YEARLY" => 9999 - i64::from(d0.y),
+        _ => 0,
+    };
     let mut emit = |d: Date| -> bool {
+        if d.y > 9999 { return false }
         let t = d.days() * DAY + tod;
         if t < start {
             return true;
@@ -172,7 +183,8 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
     };
     // Bounded: 200 years of daily events.
     for i in 0..73_000i64 {
-        let k = i * step;
+        let Some(k) = i.checked_mul(step) else { break };
+        if k > max_k { break }
         let go = match freq {
             "DAILY" => emit(d0.add(k)),
             "WEEKLY" if by.is_empty() => emit(d0.add(7 * k)),
@@ -292,6 +304,17 @@ END:VEVENT";
             "BEGIN:VEVENT\nUID:a\nSUMMARY:Standup\nDTSTART;TZID=Europe/Warsaw:20261130T093000\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR\nEXDATE;TZID=Europe/Warsaw:20261225T093000\nEND:VEVENT\nBEGIN:VEVENT\nUID:a\nRECURRENCE-ID:20261223T093000\nSUMMARY:Standup late\nDTSTART:20261223T110000\nEND:VEVENT",
             Date::new(2026, 12, 21), 7);
         assert_eq!(r.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["2026-12-21 9:30", "2026-12-23 11:00"]);
+    }
+    #[test]
+    fn oversized_recurrence_interval_does_not_overflow() {
+        for freq in ["DAILY","WEEKLY","MONTHLY","YEARLY"] {
+            for interval in [i64::MAX, i64::MAX / 7 + 1, 4_294_967_296, 4_294_967_297] {
+                let r=list(&format!("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:20270105T090000\nRRULE:FREQ={freq};INTERVAL={interval};COUNT=3\nEND:VEVENT"),Date::new(2027,1,1),40);
+                assert_eq!(r.iter().map(|x|x.1.as_str()).collect::<Vec<_>>(),["2027-01-05 9:00"],"{freq} {interval}");
+            }
+        }
+        let r=list("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:20270105T090000\nRRULE:FREQ=WEEKLY;BYDAY=MO,TU;INTERVAL=9223372036854775807;COUNT=3\nEND:VEVENT",Date::new(2027,1,1),40);
+        assert_eq!(r.iter().map(|x|x.1.as_str()).collect::<Vec<_>>(),["2027-01-05 9:00"]);
     }
     #[test]
     fn rules() {
