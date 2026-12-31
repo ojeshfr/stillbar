@@ -22,17 +22,25 @@ const DAYS: [&[&str]; 7] = [
 fn time(tok: &str) -> Option<i64> {
     let t = tok.to_lowercase();
     let (body, pm) = if let Some(b) = t.strip_suffix("pm") {
-        (b.to_string(), Some(true))
+        (b, Some(true))
     } else if let Some(b) = t.strip_suffix("am") {
-        (b.to_string(), Some(false))
+        (b, Some(false))
     } else {
-        (t, None)
+        (t.as_str(), None)
     };
-    let (h, m) = match body.split_once([':', '.']) {
-        Some((h, m)) if m.len() == 2 => (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?),
-        Some(_) => return None,
-        None if pm.is_some() => (body.parse().ok()?, 0),
+    let (hs, ms) = match body.split_once([':', '.']) {
+        Some((h, m)) => (h, Some(m)),
+        None if pm.is_some() => (body, None),
         None => return None,
+    };
+    if !(1..=2).contains(&hs.len()) || !hs.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let h = hs.parse::<i64>().ok()?;
+    let m = match ms {
+        Some(m) if m.len() == 2 && m.bytes().all(|b| b.is_ascii_digit()) => m.parse::<i64>().ok()?,
+        Some(_) => return None,
+        None => 0,
     };
     let h = match pm {
         Some(p) if (1..=12).contains(&h) => h % 12 + if p { 12 } else { 0 },
@@ -159,6 +167,19 @@ const DAY_MAX: i64 = 86_400;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn malformed_clock_tokens_stay_in_task_titles() {
+        let day = Date::new(2027, 1, 1);
+        for token in ["9:+5", "+9:05", "-0:30", "+9am", "009:05", "9:5", "9:60", "24:00", "13pm"] {
+            let title = format!("Dentist {token}");
+            let entry = parse(&title, day).unwrap();
+            assert_eq!((entry.title, entry.minutes), (title, None), "{token}");
+        }
+        for (token, minutes) in [("00:00",0),("9.05",545),("3pm",900),("12am",0),("12:30pm",750),("23:59",1439),("09AM",540)] {
+            let entry = parse(&format!("Dentist {token}"), day).unwrap();
+            assert_eq!((entry.title, entry.minutes), ("Dentist".into(), Some(minutes)), "{token}");
+        }
+    }
     #[test]
     fn understands() {
         let t = Date::new(2026, 12, 24); // Thursday
