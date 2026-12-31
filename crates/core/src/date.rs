@@ -124,10 +124,19 @@ pub fn span(secs: i64) -> String {
 
 /// The same without rounding, for what somebody has asked for: `1m 30s`.
 pub fn exact(secs: i64) -> String {
-    match secs {
-        61..3600 if secs % 60 != 0 => format!("{}m {}s", secs / 60, secs % 60),
-        _ => span(secs),
+    if secs < 60 || (secs < DAY && secs % 60 == 0) {
+        return span(secs);
     }
+    if secs % 3600 == 0 {
+        return format!("{}d {}h", secs / DAY, secs / 3600 % 24);
+    }
+    let mut parts = Vec::with_capacity(4);
+    for (n, u) in [(secs / DAY, 'd'), (secs / 3600 % 24, 'h'), (secs / 60 % 60, 'm'), (secs % 60, 's')] {
+        if n > 0 {
+            parts.push(format!("{n}{u}"));
+        }
+    }
+    parts.join(" ")
 }
 
 #[cfg(test)]
