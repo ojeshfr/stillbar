@@ -376,7 +376,7 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
             let of = if w.get("of").is_some() { num(w, &["of"]).filter(|o| o.is_finite() && *o > 0.0)? } else { 100.0 };
             Some(Window {
                 label: w.get("label").and_then(Value::as_str).unwrap_or_default().into(),
-                used: (num(w, &["used"])? / of * 100.0).clamp(0.0, 100.0) as f32,
+                used: (num(w, &["used"]).filter(|u| u.is_finite())? / of * 100.0).clamp(0.0, 100.0) as f32,
                 resets_at: w.get("resets_at").and_then(moment).unwrap_or(0),
                 length: length(num(w, &["minutes"])),
             })
@@ -678,6 +678,15 @@ mod tests {
         let p = own(r#"{"name":"Budget","windows":[{"used":5,"of":0},{"used":25,"of":100}]}"#, "fixture", 0);
         assert_eq!(p[0].windows.len(), 1);
         assert_eq!(p[0].windows[0].used, 25.0);
+    }
+
+    #[test]
+    fn custom_nonfinite_usage_is_ignored() {
+        let data = r#"{"name":"Budget","windows":[{"used":"NaN"},{"used":"inf"},{"used":"-inf"},{"used":25},{"used":300},{"used":-1}]}"#;
+        let plans = own(data, "fixture", 0);
+        let got: Vec<_> = plans[0].windows.iter().map(|w| w.used).collect();
+        assert_eq!(got, [25.0, 100.0, 0.0]);
+        assert!(own(r#"{"name":"Budget","windows":[{"used":"NaN"}]}"#, "fixture", 0).is_empty());
     }
 
     const AGY: &str =r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.7431396245956421,"reset_time":"2027-01-01T06:43:34Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.8603018522262573,"reset_time":"2026-12-25T21:22:00Z"}]}]}},"usage":{"total_tokens":0}}"#;
