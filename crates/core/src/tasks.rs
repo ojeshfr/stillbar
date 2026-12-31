@@ -60,19 +60,21 @@ pub fn match_app(aumid: &str, exe: &str, apps: &[(&str, &str)]) -> Option<usize>
     // Launchers that update themselves: `…\Name\Update.exe` or `…\Name\Name.exe` starts `…\Name\app-1.2\Name.exe`.
     let split = |p: &str| p.rfind('\\').map(|i| (p[..=i].to_lowercase(), p[i + 1..].to_lowercase()));
     let (dir, name) = split(exe)?;
-    let same_name = apps.iter().position(|a| split(a.1).is_some_and(|(d, n)| (n == "update.exe" || n == name) && dir.starts_with(&d)));
+    let same_name = apps.iter().enumerate().filter_map(|(i, a)| {
+        let (d, n) = split(a.1)?;
+        ((n == "update.exe" || n == name) && dir.starts_with(&d)).then_some((i, d.len()))
+    }).reduce(|best, cand| if cand.1 > best.1 { cand } else { best }).map(|(i, _)| i);
     // Games are below the folder of Steam, but they are not Steam.
     if same_name.is_some() || dir.contains("\\steamapps\\") {
         return same_name;
     }
     // Programs that leave their windows to a helper further down: `…\Steam.exe` to `…\bin\steamwebhelper.exe`,
     // `…\Name.Launcher.exe` to `…\v1.2\Name.Client.exe`.
-    apps.iter().position(|a| {
-        split(a.1).is_some_and(|(d, n)| {
-            let own = n.trim_end_matches(".exe").trim_end_matches("launcher").trim_end_matches(['.', '-', '_', ' ']);
-            own.len() > 2 && name.starts_with(own) && dir.len() > d.len() && dir.starts_with(&d)
-        })
-    })
+    apps.iter().enumerate().filter_map(|(i, a)| {
+        let (d, n) = split(a.1)?;
+        let own = n.trim_end_matches(".exe").trim_end_matches("launcher").trim_end_matches(['.', '-', '_', ' ']);
+        (own.len() > 2 && name.starts_with(own) && dir.len() > d.len() && dir.starts_with(&d)).then_some((i, d.len()))
+    }).reduce(|best, cand| if cand.1 > best.1 { cand } else { best }).map(|(i, _)| i)
 }
 
 /// The pins, with those that cannot be started exchanged for the app they stand for. That is a helper pinned
@@ -127,6 +129,16 @@ mod tests {
         assert_eq!(match_app("", r"C:\Steam\steamapps\common\World\steamworld.exe", &apps), None, "a game is not Steam");
         assert_eq!(match_app("", r"C:\Steam\steamreport.exe", &apps), None, "next to the app, not below it");
         assert_eq!(match_app("", r"C:\P\Other\gopher.exe", &apps), None, "too short a name to go by");
+    }
+    #[test]
+    fn nearest_matching_installed_app_beats_a_generic_ancestor() {
+        let apps = [("parent", r"C:\Apps\Update.exe"), ("child", r"C:\Apps\Child\Update.exe")];
+        assert_eq!(match_app("", r"C:\Apps\Child\app-1.2\Child.exe", &apps), Some(1));
+        assert_eq!(match_app("", r"C:\Apps\Child2\app-1.2\Child2.exe", &apps), Some(0));
+        let equal = [("first", r"C:\Apps\Update.exe"), ("second", r"C:\Apps\Child.exe")];
+        assert_eq!(match_app("", r"C:\Apps\app-1.2\Child.exe", &equal), Some(0));
+        let helpers = [("parent", r"C:\Apps\Helper.Launcher.exe"), ("child", r"C:\Apps\Child\Helper.Launcher.exe")];
+        assert_eq!(match_app("", r"C:\Apps\Child\bin\Helper.Client.exe", &helpers), Some(1));
     }
     #[test]
     fn pins_that_cannot_be_started_are_exchanged() {
