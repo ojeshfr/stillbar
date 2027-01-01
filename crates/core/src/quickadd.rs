@@ -62,17 +62,28 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
         i += 1;
         if minutes.is_none() {
             // "3 pm"
-            if let Some(next) = toks.get(i).map(|t| t.to_lowercase()).filter(|t| t == "pm" || t == "am") {
-                if let Some(m) = time(&format!("{low}{next}")) {
-                    minutes = Some(m);
-                    i += 1;
-                    drop_joiner(&mut words);
-                    continue;
+            let mut invalid_meridiem = None;
+            if let Some(next_raw) = toks.get(i).copied() {
+                let next = next_raw.trim_matches([',', ';']).to_lowercase();
+                if next == "pm" || next == "am" {
+                    if let Some(m) = time(&format!("{low}{next}")) {
+                        minutes = Some(m);
+                        i += 1;
+                        drop_joiner(&mut words);
+                        continue;
+                    }
+                    invalid_meridiem = Some(next_raw);
                 }
             }
             if let Some(m) = time(&low) {
-                minutes = Some(m);
-                drop_joiner(&mut words);
+                if let Some(next_raw) = invalid_meridiem {
+                    words.push(raw);
+                    words.push(next_raw);
+                    i += 1;
+                } else {
+                    minutes = Some(m);
+                    drop_joiner(&mut words);
+                }
                 continue;
             }
         }
