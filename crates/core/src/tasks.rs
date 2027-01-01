@@ -83,13 +83,14 @@ pub fn match_app(aumid: &str, exe: &str, apps: &[(&str, &str)]) -> Option<usize>
 pub fn mend(pins: &[String], shortcuts: &[(String, String)], apps: &[(&str, &str)]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for p in pins {
-        let known = apps.iter().any(|a| a.0 == p);
+        let known = apps.iter().find(|a| a.0 == p).or_else(|| apps.iter().find(|a| a.0.eq_ignore_ascii_case(p))).map(|a| a.0);
         let exe = if p.contains(":\\") { p } else { shortcuts.iter().find(|s| s.0 == *p).map_or("", |s| &s.1) };
-        let app = if known { None } else { match_app("", exe, apps) };
-        let id = match app {
-            Some(i) => apps[i].0,
-            None if known || exe.is_empty() || apps.is_empty() => p,
-            None => exe,
+        let app = if known.is_some() { None } else { match_app("", exe, apps) };
+        let id = match (known, app) {
+            (Some(id), _) => id,
+            (None, Some(i)) => apps[i].0,
+            (None, None) if exe.is_empty() || apps.is_empty() => p,
+            (None, None) => exe,
         };
         let id = id.to_string();
         if !out.contains(&id) {
@@ -179,4 +180,25 @@ mod tests {
         assert_eq!(match_app("Unknown", r"C:\L\tool.exe", &apps), None);
         assert_eq!(match_app("", "", &[("a", "")]), None);
     }
+}
+#[cfg(test)] mod pin_id_case_regression {
+ use super::*;
+ fn s(v:&[&str])->Vec<String>{v.iter().map(|x|x.to_string()).collect()}
+ #[test] fn installed_app_identifier_is_canonicalized_when_pin_case_differs(){
+  let apps=[("Discord.Discord",r"C:\Discord\Update.exe"),("Brave",r"C:\Brave\brave.exe")];
+  let pins=s(&["discord.discord","Discord.Discord","BRAVE","Unknown"]);
+  let result=mend(&pins,&[],&apps);
+  assert_eq!(result,s(&["Discord.Discord","Brave","Unknown"]));
+  let mut order=vec![];let windows=[(42,"Discord.Discord".to_string())];
+  let tasks=arrange(&mut order,&result,&windows,&[]);assert_eq!(tasks.len(),3);assert_eq!(tasks[0].windows,vec![42]);assert!(tasks[0].pinned);
+ }
+ #[test] fn unknown_and_no_catalog_keep_existing_semantics(){
+  let pins=s(&["Alpha","alpha",r"C:\other.exe"]);assert_eq!(mend(&pins,&[],&[]),pins);
+ }
+ #[test] fn exact_catalog_identity_precedes_stale_shortcut_and_case_match(){
+  let apps=[("APP",r"C:\A\a.exe"),("App",r"C:\B\b.exe"),("Other",r"C:\Other\other.exe")];
+  let shortcuts=[("app".to_string(),r"C:\Other\other.exe".to_string())];
+  assert_eq!(mend(&s(&["App","app","APP"]),&shortcuts,&apps),s(&["App","APP"]));
+  assert_eq!(mend(&s(&["C:\\Unknown\\App.exe","c:\\unknown\\app.exe"]),&[],&apps),s(&["C:\\Unknown\\App.exe","c:\\unknown\\app.exe"]));
+ }
 }
