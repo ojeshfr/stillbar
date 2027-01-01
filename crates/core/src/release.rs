@@ -54,10 +54,14 @@ pub struct Release {
 pub fn read(json: &str) -> Option<Release> {
     let v: Value = serde_json::from_str(json).ok()?;
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    if ["draft", "prerelease"].iter().any(|k| v.get(k).and_then(Value::as_bool).unwrap_or(false)) {
+    if !["draft", "prerelease"].iter().all(|k| v.get(k).and_then(Value::as_bool) == Some(false)) {
         return None;
     }
-    let file = v.get("assets")?.as_array()?.iter().find(|a| text(a, "name") == FILE)?;
+    let mut files = v.get("assets")?.as_array()?.iter().filter(|a| text(a, "name") == FILE);
+    let file = files.next()?;
+    if files.next().is_some() {
+        return None;
+    }
     let digest = text(file, "digest").to_lowercase();
     let r = Release {
         version: Version::parse(&text(&v, "tag_name"))?,
@@ -185,6 +189,18 @@ mod tests {
         assert_eq!(r.notes, [Note::Head("New".into()), Note::Item("Updates from the program itself, with notes".into()), Note::Item("Second".into()), Note::Text("Thanks!".into())]);
     }
     /// Whatever cannot be checked, or comes from somewhere else, is not offered.
+    #[test]
+    fn stability_flags_and_asset_identity_are_unambiguous() {
+        for key in ["draft", "prerelease"] {
+            assert_eq!(answer(|v| { v.as_object_mut().unwrap().remove(key); }), None, "missing {key}");
+            for bad in [Value::Null, "false".into(), 0.into(), true.into()] {
+                assert_eq!(answer(|v| v[key] = bad.clone()), None, "{key}={bad}");
+            }
+        }
+        assert_eq!(answer(|v| { let asset = v["assets"][0].clone(); v["assets"].as_array_mut().unwrap().push(asset); }), None);
+        assert!(answer(|v| { let mut asset = v["assets"][0].clone(); asset["name"] = "checksums.txt".into(); v["assets"].as_array_mut().unwrap().push(asset); }).is_some());
+        assert!(answer(|_| {}).is_some());
+    }
     #[test]
     fn not_a_release() {
         assert_eq!(answer(|v| v["prerelease"] = true.into()), None);
