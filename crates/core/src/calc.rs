@@ -9,8 +9,9 @@ pub fn eval(src: &str) -> Option<f64> {
     if s.parse::<f64>().is_ok() {
         return None;
     }
-    let mut p = P { c: s.chars().filter(|c| !c.is_whitespace()).collect(), i: 0, depth: 0 };
+    let mut p = P { c: s.chars().collect(), i: 0, depth: 0 };
     let v = p.sum()?;
+    p.skip_ws();
     (p.i == p.c.len() && v.is_finite()).then_some(v)
 }
 
@@ -36,7 +37,13 @@ impl P {
     fn peek(&self) -> Option<char> {
         self.c.get(self.i).copied()
     }
+    fn skip_ws(&mut self) {
+        while self.peek().is_some_and(|c| c.is_whitespace()) {
+            self.i += 1;
+        }
+    }
     fn eat(&mut self, c: char) -> bool {
+        self.skip_ws();
         let ok = self.peek() == Some(c);
         self.i += ok as usize;
         ok
@@ -76,9 +83,12 @@ impl P {
     }
     fn unary(&mut self) -> Option<f64> {
         let mut neg = false;
-        while let Some(c @ ('-' | '+')) = self.peek() {
-            neg ^= c == '-';
-            self.i += 1;
+        loop {
+            if self.eat('-') {
+                neg = !neg;
+            } else if !self.eat('+') {
+                break;
+            }
         }
         let v = self.power()?;
         Some(if neg { -v } else { v })
