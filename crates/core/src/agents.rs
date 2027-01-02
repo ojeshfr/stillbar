@@ -112,7 +112,7 @@ pub fn news<'a>(was: &[Agent], now: &'a [Agent]) -> Vec<&'a Agent> {
             let before = was.iter().find(|b| b.id == a.id);
             match a.phase {
                 Phase::Idle | Phase::Working => false,
-                Phase::Question | Phase::Approval => before.is_none_or(|b| b.phase != a.phase),
+                Phase::Question | Phase::Approval => before.is_none_or(|b| b.phase != a.phase || (!a.run.is_empty() && !b.run.is_empty() && b.run != a.run)),
                 Phase::Done | Phase::Failed => before.is_some_and(|b| b.run != a.run || b.phase == Phase::Working || b.phase.waits()),
             }
         })
