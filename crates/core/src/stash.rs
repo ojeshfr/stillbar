@@ -196,7 +196,7 @@ impl Stash {
         let mut gone = vec![];
         loop {
             let of: Vec<usize> = (0..self.items.len()).filter(|&i| !self.items[i].pinned && self.items[i].is_image() == image).collect();
-            let sum: u64 = of.iter().map(|&i| self.items[i].weight()).sum();
+            let sum: u64 = of.iter().map(|&i| self.items[i].weight()).fold(0u64, u64::saturating_add);
             match of.last() {
                 Some(&last) if of.len() > 1 && (of.len() > most || sum > bytes) => gone.push(self.items.remove(last)),
                 _ => return images(&gone),
