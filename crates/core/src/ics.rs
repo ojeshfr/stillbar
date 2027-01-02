@@ -17,6 +17,7 @@ struct Raw {
     place: String,
     start: Option<(i64, bool)>,
     end: Option<i64>,
+    duration: Option<Duration>,
     rule: String,
     skip: Vec<i64>,
     recurrence_id: Option<i64>,
@@ -81,6 +82,107 @@ fn stamp(v: &str, to_local: &dyn Fn(i64) -> i64) -> Option<(i64, bool)> {
     Some((if utc { to_local(t) } else { t }, false))
 }
 
+const MAX_DURATION_SECS: i64 = 366 * 100 * DAY;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Duration {
+    secs: i64,
+    whole_days: bool,
+}
+
+/// Positive RFC 5545 ┬º3.3.6 `dur-value`: `[+]P(nW | nD[T...] | T...)`.
+/// Rejects negative values, mixed weeks, `Y`/date-`M`, empty/malformed syntax, zero, and overflow.
+fn duration(v: &str) -> Option<Duration> {
+    let b = v.as_bytes();
+    let mut i = match b.first()? {
+        b'+' => 1,
+        b'P' => 0,
+        _ => return None,
+    };
+    if b.get(i) != Some(&b'P') {
+        return None;
+    }
+    i += 1;
+    if i == b.len() {
+        return None;
+    }
+
+    let read_num = |i: &mut usize| -> Option<i64> {
+        let start = *i;
+        let mut n = 0i64;
+        while let Some(&ch) = b.get(*i) {
+            if !ch.is_ascii_digit() {
+                break;
+            }
+            n = n.checked_mul(10)?.checked_add((ch - b'0') as i64)?;
+            *i += 1;
+        }
+        (*i > start).then_some(n)
+    };
+
+    let mut total = 0i64;
+    let mut add = |n: i64, unit: i64| -> Option<()> {
+        let part = n.checked_mul(unit)?;
+        total = total.checked_add(part)?;
+        (total <= MAX_DURATION_SECS).then_some(())
+    };
+
+    if b.get(i) != Some(&b'T') {
+        let n = read_num(&mut i)?;
+        match *b.get(i)? {
+            b'W' => {
+                i += 1;
+                if i != b.len() {
+                    return None;
+                }
+                add(n, 7 * DAY)?;
+                return (total > 0).then_some(Duration { secs: total, whole_days: true });
+            }
+            b'D' => {
+                i += 1;
+                add(n, DAY)?;
+                if i == b.len() {
+                    return (total > 0).then_some(Duration { secs: total, whole_days: true });
+                }
+                if b.get(i) != Some(&b'T') {
+                    return None;
+                }
+                i += 1;
+            }
+            _ => return None,
+        }
+    } else {
+        i += 1;
+    }
+
+    if i == b.len() {
+        return None;
+    }
+    let mut stage = 0u8; // 0: start, 1: after H (only M), 2: after M (only S), 3: after S (done)
+    while i < b.len() {
+        let n = read_num(&mut i)?;
+        let unit = *b.get(i)?;
+        i += 1;
+        match (stage, unit) {
+            (0, b'H') => {
+                add(n, 3600)?;
+                stage = 1;
+            }
+            (0 | 1, b'M') => {
+                add(n, 60)?;
+                stage = 2;
+            }
+            (0 | 2, b'S') => {
+                add(n, 1)?;
+                stage = 3;
+            }
+            _ => return None,
+        }
+    }
+
+    (total > 0).then_some(Duration { secs: total, whole_days: false })
+}
+
 /// Everything touching `from..to` (days, `to` excluded). `to_local` turns UTC seconds into local ones.
 pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -> Vec<Event> {
     let unfolded = text.replace("\r\n", "\n").replace("\n ", "").replace("\n\t", "");
@@ -119,6 +221,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
             "LOCATION" => r.place = unescape(val),
             "DTSTART" => r.start = stamp(val, to_local),
             "DTEND" => r.end = stamp(val, to_local).map(|s| s.0),
+            "DURATION" => r.duration = duration(val),
             "RRULE" => r.rule = val.to_string(),
             "EXDATE" => r.skip.extend(val.split(',').filter_map(|v| stamp(v, to_local)).map(|s| s.0)),
             "RECURRENCE-ID" => r.recurrence_id = stamp(val, to_local).map(|s| s.0),
@@ -135,17 +238,25 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
         if r.cancelled {
             continue;
         }
-        let len = (r.end.unwrap_or(start + if all_day { DAY } else { 0 }) - start).max(0);
+        let len = match r.end {
+            Some(end) => end.saturating_sub(start).max(0),
+            None => r
+                .duration
+                .filter(|d| !all_day || d.whole_days)
+                .map(|d| d.secs)
+                .unwrap_or(if all_day { DAY } else { 0 }),
+        };
         let mut push = |s: i64| {
+            let Some(end) = s.checked_add(len) else { return };
             let gone = r.skip.contains(&s) || r.recurrence_id.is_none() && moved.iter().any(|m| m.0 == r.uid && m.1 == s);
-            if !gone && s < hi && (s + len > lo || s >= lo) {
-                out.push(Event { title: r.title.clone(), place: r.place.clone(), start: s, end: s + len, all_day });
+            if !gone && s < hi && (end > lo || s >= lo) {
+                out.push(Event { title: r.title.clone(), place: r.place.clone(), start: s, end, all_day });
             }
         };
         if r.rule.is_empty() || r.recurrence_id.is_some() {
             push(start);
         } else {
-            repeat(&r.rule, start, lo - len, hi, to_local, &mut push);
+            repeat(&r.rule, start, lo.saturating_sub(len), hi, to_local, &mut push);
         }
     }
     out.sort_by(|a, b| (a.start, &a.title).cmp(&(b.start, &b.title)));
