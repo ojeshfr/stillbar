@@ -51,7 +51,7 @@ impl TextBox {
     }
     pub fn insert(&mut self, s: &str) {
         // One line only: pasted line breaks become spaces.
-        let clean: String = s.trim_end_matches(['\r', '\n']).replace("\r\n", " ").chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        let clean: String = s.trim_end_matches(['\r', '\n']).replace("\r\n", " ").chars().map(|c| if c.is_control() || c == '\u{2028}' || c == '\u{2029}' { ' ' } else { c }).collect();
         let (a, b) = self.selection();
         // Nothing that is typed here is longer; a whole log pasted by mistake is.
         const MOST: usize = 2000;
@@ -149,5 +149,46 @@ mod tests {
         assert_eq!(t.text, "one 3");
         t.insert("a\r\nb");
         assert_eq!(t.text, "one a b3");
+    }
+    #[test]
+    fn unicode_line_and_paragraph_separators() {
+        let mut t = TextBox::default();
+        t.insert("a\u{2028}b\u{2029}c");
+        assert_eq!((t.text.as_str(), t.caret, t.anchor), ("a b c", 5, 5));
+        assert!(!t.text.contains(['\u{2028}', '\u{2029}']));
+    }
+    #[test]
+    fn trailing_unicode_separators_keep_ascii_trim_rule() {
+        let mut t = TextBox::new("x");
+        t.insert("\r\n");
+        assert_eq!((t.text.as_str(), t.caret, t.anchor), ("x", 1, 1));
+        t.insert("\u{2028}\u{2029}\r\n");
+        assert_eq!((t.text.as_str(), t.caret, t.anchor), ("x  ", 3, 3));
+    }
+    #[test]
+    fn mixed_crlf_controls_and_unicode_separators() {
+        let mut t = TextBox::default();
+        t.insert("a\r\nb\tc\u{0085}d\u{2028}\r\ne\u{2029}f\n\r");
+        assert_eq!((t.text.as_str(), t.caret, t.anchor), ("a b c d  e f", 12, 12));
+    }
+    #[test]
+    fn unicode_separators_selection_and_max_len() {
+        let mut t = TextBox::new("\u{017c}\u{00f3}\u{0142}w");
+        t.place(1, false);
+        t.place(3, true);
+        t.insert("x\u{2028}y\u{2029}z");
+        assert_eq!((t.text.as_str(), t.caret, t.anchor, t.len()), ("\u{017c}x y zw", 6, 6, 7));
+        let mut cap = TextBox::new(&"a".repeat(1997));
+        cap.insert("b\u{2028}c\u{2029}d");
+        assert_eq!((cap.len(), cap.caret, cap.anchor), (2000, 2000, 2000));
+        assert!(cap.text.ends_with("b c"));
+        let mut full = TextBox::new(&"a".repeat(1999));
+        full.insert("\u{2028}z");
+        assert_eq!((full.len(), full.caret, full.anchor), (2000, 2000, 2000));
+        assert!(full.text.ends_with(' '));
+        full.place(1998, true);
+        full.insert("x\u{2028}y");
+        assert_eq!((full.len(), full.caret, full.anchor), (2000, 2000, 2000));
+        assert!(full.text.ends_with("x "));
     }
 }
