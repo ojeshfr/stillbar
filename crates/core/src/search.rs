@@ -45,6 +45,12 @@ fn for_each_normalized(s: &str, mut push: impl FnMut(char, char)) {
     }
 }
 
+pub(crate) fn fold_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for_each_normalized(s, |_, f| out.push(f));
+    out
+}
+
 /// Higher is better; `None` when `query` does not match. Every query word must match somewhere.
 pub fn score(query: &str, name: &str) -> Option<i32> {
     let mut raw = Vec::with_capacity(name.len());
