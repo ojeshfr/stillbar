@@ -51,7 +51,7 @@ fn time(tok: &str) -> Option<i64> {
 }
 
 pub fn parse(text: &str, today: Date) -> Option<Entry> {
-    let mut day = today;
+    let mut day = None;
     let mut minutes = None;
     let mut words: Vec<&str> = Vec::new();
     let toks: Vec<&str> = text.split_whitespace().collect();
@@ -87,7 +87,7 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
                 continue;
             }
         }
-        if day == today {
+        if day.is_none() {
             let hit = match low.as_str() {
                 "today" | "dzisiaj" | "dziś" | "dzis" => Some(today),
                 "tomorrow" | "jutro" => Some(today.add(1)),
@@ -98,7 +98,7 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
                 }),
             };
             if let Some(d) = hit {
-                day = d;
+                day = Some(d);
                 drop_joiner(&mut words);
                 continue;
             }
@@ -106,7 +106,7 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
         words.push(raw);
     }
     let title = words.join(" ").trim_matches([',', ' ']).to_string();
-    (!title.is_empty()).then_some(Entry { title, day, minutes })
+    (!title.is_empty()).then_some(Entry { title, day: day.unwrap_or(today), minutes })
 }
 
 fn drop_joiner(words: &mut Vec<&str>) {
