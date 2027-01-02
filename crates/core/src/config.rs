@@ -399,13 +399,86 @@ impl Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
         if t.parse::<toml::Table>().is_err() {
             // A slip made by hand would otherwise be lost for good with the next change.
-            let _ = std::fs::copy(path, path.with_extension("broken.toml"));
+            backup_broken_config(path, &t);
         }
         Config::parse(&t)
     }
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
         crate::store::write_atomic(path, text.as_bytes())
+    }
+}
+
+
+const MAX_BROKEN_BACKUPS: usize = 32;
+const MAX_DEDUP_BYTES: usize = 1024 * 1024;
+
+fn backup_broken_config(path: &Path, text: &str) {
+    if path.file_name().is_none() {
+        return;
+    }
+    let bytes = text.as_bytes();
+    for i in 0..MAX_BROKEN_BACKUPS {
+        let candidate = if i == 0 {
+            path.with_extension("broken.toml")
+        } else {
+            path.with_extension(format!("broken.{i}.toml"))
+        };
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        match opts.open(&candidate) {
+            Ok(mut file) => {
+                let _ = std::io::Write::write_all(&mut file, bytes);
+                return;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if backup_matches(&candidate, bytes) {
+                    return;
+                }
+            }
+            Err(_) => return,
+        }
+    }
+}
+
+fn backup_matches(path: &Path, expected: &[u8]) -> bool {
+    if expected.len() > MAX_DEDUP_BYTES {
+        return false;
+    }
+    let Ok(lmeta) = std::fs::symlink_metadata(path) else { return false };
+    if !lmeta.file_type().is_file() || lmeta.len() != expected.len() as u64 {
+        return false;
+    }
+    let Ok(mut file) = std::fs::File::open(path) else { return false };
+    let Ok(fmeta) = file.metadata() else { return false };
+    if !fmeta.file_type().is_file() || fmeta.len() != expected.len() as u64 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (fmeta.dev(), fmeta.ino()) != (lmeta.dev(), lmeta.ino()) {
+            return false;
+        }
+    }
+    let mut buf = [0u8; 4096];
+    let mut pos = 0usize;
+    loop {
+        match std::io::Read::read(&mut file, &mut buf) {
+            Ok(0) => return pos == expected.len(),
+            Ok(n) => {
+                let Some(end) = pos.checked_add(n) else { return false };
+                let Some(rest) = expected.get(pos..end) else { return false };
+                if &buf[..n] != rest {
+                    return false;
+                }
+                pos = end;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return false,
+        }
     }
 }
 
